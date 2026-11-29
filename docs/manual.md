@@ -42,11 +42,11 @@ This walkthrough uses the example Tanjung Jabung Barat maps for 1990 and 2024. T
 4. In the **Land cover legend** card, open **Options → Import legend from CSV** and select `landcover.csv`. Confirm the class labels and colors now appear instead of generic class names.
 5. Select **Land Cover Changes**. Review the trend and the transition matrix for **1990 → 2024**. Switch between **Matrix** and **Bar**, and between area and rate where useful. Use the period controls if you want to compare a different pair of years.
 
-![Example Tanjung Jabung Barat land-cover maps for 1990 and 2024]({{ '/images/screenshot_1.png' | relative_url }})
+![Example Tanjung Jabung Barat land-cover maps for 1990 and 2024](./images/screenshot_1.png)
 
 *Example rasters displayed in Land Cover Maps.*
 
-![Example land-cover trend and 1990–2024 transition matrix]({{ '/images/screenshot_2.png' | relative_url }})
+![Example land-cover trend and 1990–2024 transition matrix](./images/screenshot_2.png)
 
 *The trend and transition table update from the selected maps.*
 
@@ -59,7 +59,7 @@ This walkthrough uses the example Tanjung Jabung Barat maps for 1990 and 2024. T
 5. Open **GHG flux emissions** to add any annual factors relevant to the study. For direct table import, use a CSV with `applies_to,efactor,source`. The archive's `other_emission.csv` uses expanded `zone_id,lc_id,efactor,source` columns; use the full archive restore for project state or convert/enter factors in the direct-upload format rather than uploading that file unchanged.
 6. Open **Combined emissions** to review biomass-change emissions together with the selected flux sources.
 
-![Carbon stocks and example-period emission summary]({{ '/images/screenshot_3.png' | relative_url }})
+![Carbon stocks and example-period emission summary](./images/screenshot_3.png)
 
 *Example-period carbon emissions after applying the lookup to eligible classes.*
 
@@ -192,7 +192,8 @@ The project archive stores the expanded table in `other_emission.csv`, using `zo
 
 Fluxes are applied over time, so results depend on the duration of the selected interval. Check whether a factor is intended for your location, land-cover class, and gas accounting boundary before applying it.
 
-<img src="{{ '/images/screenshot_4.png' | relative_url }}" alt="REDD-Abacus greenhouse-gas flux interface" width="900">
+![REDD-Abacus greenhouse-gas flux interface](./images/screenshot_4.png)
+{: width="900" }
 
 *The example project has no flux factors configured, so this view reports zero until applicable factors are added.*
 
@@ -200,7 +201,8 @@ Fluxes are applied over time, so results depend on the duration of the selected 
 
 Use the combined-emissions view to inspect the biomass-change and configured flux contributions together. Select the relevant period, zone, and flux sources where those controls are available. Combined emissions are the sum of the included components; an omitted or unselected flux source is not included in the displayed total.
 
-<img src="{{ '/images/screenshot_5.png' | relative_url }}" alt="REDD-Abacus combined emissions interface" width="900">
+![REDD-Abacus combined emissions interface](./images/screenshot_5.png)
+{: width="900" }
 
 *Combined example-data emissions reflect the carbon-stock changes; no flux component is included because no flux factors are configured.*
 
@@ -224,7 +226,8 @@ Select a scenario to view it. Use the **Scenario Editor** to review and modify t
 
 Compare projected emissions across the baseline and intervention scenarios. Use the available filters to select a period, zone, scenario, and emission type. Net emissions combine positive emissions and removals; the positive and negative views help show those components separately.
 
-<img src="{{ '/images/screenshot_6.png' | relative_url }}" alt="REDD-Abacus projection interface" width="900">
+![REDD-Abacus projection interface](./images/screenshot_6.png)
+{: width="900" }
 
 *Example baseline projection using the 1990–2024 maps; the scenario matches the baseline because no intervention assumptions were changed.*
 
