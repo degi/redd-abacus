@@ -195,6 +195,55 @@ align_stars_to_reference <- function(map, reference) {
   map
 }
 
+## Reproject a stars raster to the CRS of a reference raster (nearest-neighbour),
+## then warp onto the reference grid.  Used for zone/peat maps whose values are
+## integer class IDs — reprojecting is safe because the classes are nominal.
+## Returns NULL (not the original map) when alignment is impossible, so callers
+## can detect failure and skip that layer rather than cross-tabulating at the
+## wrong dimensions.
+reproject_and_align <- function(map, reference) {
+  if (is.null(map) || is.null(reference)) return(NULL)
+  if (!inherits(map, "stars") || !inherits(reference, "stars")) return(NULL)
+
+  ## Materialise proxies
+  if (inherits(map, "stars_proxy"))
+    map <- tryCatch(stars::st_as_stars(map), error = function(e) NULL)
+  if (is.null(map)) return(NULL)
+
+  ## Reproject to reference CRS when they differ
+  if (!same_crs(map, reference)) {
+    ref_crs <- tryCatch(sf::st_crs(reference), error = function(e) NA)
+    if (is.na(ref_crs) || is.null(ref_crs$wkt)) {
+      warning("Cannot reproject zone map: reference CRS is missing.")
+      return(NULL)
+    }
+    map <- tryCatch(
+      sf::st_transform(map, crs = ref_crs),
+      error = function(e) {
+        warning("Cannot reproject zone map to reference CRS: ", conditionMessage(e))
+        NULL
+      }
+    )
+    if (is.null(map)) return(NULL)
+  }
+
+  ## Now warp onto the reference grid (CRS should now match)
+  aligned <- tryCatch(
+    align_stars_to_reference(map, reference),
+    error = function(e) NULL
+  )
+  ## align_stars_to_reference may return the original unwarped map on failure;
+  ## check that the result has the same number of cells as reference.
+  if (is.null(aligned)) return(NULL)
+  n_ref <- prod(dim(reference)[c("x", "y")])
+  n_got <- prod(dim(aligned)[c("x", "y")])
+  if (!isTRUE(n_got == n_ref)) {
+    warning("Zone map could not be aligned to reference grid dimensions.")
+    return(NULL)
+  }
+  aligned
+}
+
 
 #' Warp a stars raster onto another raster's grid
 #'

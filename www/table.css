@@ -1,68 +1,84 @@
-
-
+/* ==========================================================================
+   REDD Abacus 2 — JExcel and Table Stylesheet
+   ========================================================================== */
 
 .jexcel {
-    border-right: 1px solid transparent;
-    border-bottom: 1px solid transparent;
-  }
-
-
-
-.jexcel>div>table>thead {
-    background-color: #fff
+  border-right: 1px solid transparent;
+  border-bottom: 1px solid transparent;
 }
 
-.jexcel>div>table {
-    border-left: 1px solid transparent;
-    border-right: 1px solid transparent;
-    border-bottom: 2px solid #ccc;
+.jexcel > div > table > thead {
+  background-color: #fff;
 }
 
-.jexcel>div>table>thead>tr>td {
-    border-right: 0px solid transparent;
-    border-bottom: 3px solid #ccc;
-    background-color: #FFF;
-    padding: 6px;
-    font-weight: 600; 
-    border-left: 0px solid transparent;
-    border-top: 3px solid #ccc;
+.jexcel > div > table {
+  border-left: 1px solid transparent;
+  border-right: 1px solid transparent;
+  border-bottom: 2px solid #ccc;
 }
 
-.jexcel>div>table>tbody>tr,
-.jexcel>div>table>thead {
-    border-left: 1px solid transparent;
-    border-right: 1px solid transparent;
-    height: 30px;
+.jexcel > div > table > thead > tr > td {
+  border-right: 0px solid transparent;
+  border-bottom: 3px solid #ccc;
+  background-color: #FFF;
+  padding: 6px;
+  font-weight: 600; 
+  border-left: 0px solid transparent;
+  border-top: 3px solid #ccc;
 }
 
-.jexcel>div>table>tbody>tr>td {
-    padding: 6px;
-    border-right: 0px solid transparent;
-    border-left: 0px solid transparent;
-    border-top: 1px solid transparent;
-    border-bottom: 1px solid #ccc;
+.jexcel > div > table > tbody > tr,
+.jexcel > div > table > thead {
+  border-left: 1px solid transparent;
+  border-right: 1px solid transparent;
+  height: 30px;
 }
 
-.jexcel>div>table>tbody>td.edition {
-    padding: 0;
-    padding-left: 4px;
+.jexcel > div > table > tbody > tr > td {
+  padding: 6px;
+  border-right: 0px solid transparent;
+  border-left: 0px solid transparent;
+  border-top: 1px solid transparent;
+  border-bottom: 1px solid #ccc;
 }
 
-.jexcel>div>table>tbody>tr>td:first-child {
-    background-color: #F8F8F8;
-    font-size: 0px;
-    color: #ccc;
-    width: 0%;
-    padding: 0px;
-
+.jexcel > div > table > tbody > td.edition {
+  padding: 0;
+  padding-left: 4px;
 }
 
-.jexcel>div>table>tbody>tr.selected>td:first-child {
-    background-color: #eee
+.jexcel > div > table > tbody > tr > td:first-child {
+  background-color: #F8F8F8;
+  font-size: 0px;
+  color: #ccc;
+  width: 0%;
+  padding: 0px;
 }
 
-.jexcel>div>table>thead>tr>td.selected {
-    background-color: #eee
+.jexcel > div > table > tbody > tr.selected > td:first-child {
+  background-color: #eee;
 }
 
-/*# sourceMappingURL=jquery.jexcel.bootstrap.min.css.map */
+.jexcel > div > table > thead > tr > td.selected {
+  background-color: #eee;
+}
+
+/* Reactable empty state formatting */
+.Reactable .rt-no-data {
+  position: absolute !important;
+  top: 50% !important;
+  left: 50% !important;
+  transform: translate(-50%, -50%) !important;
+  line-height: 1.5 !important;
+  width: 90% !important;
+  max-width: 320px !important;
+  text-align: center !important;
+  color: #6c757d !important;
+  font-size: 0.875rem !important;
+  white-space: normal !important;
+}
+
+.Reactable .rt-tbody-no-data {
+  min-height: 120px !important;
+  position: relative !important;
+}

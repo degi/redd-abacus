@@ -551,6 +551,16 @@ calculate_abacus_emission <- function(abacus_data, scenario_tpm = NULL, n_iterat
         if (any(has_match)) {
           step_df$r[has_match] <- sc_sub$r[match_idx[has_match]]
         }
+        # Fallback to zone 0 ("All zones") for transitions not matched specifically
+        no_match <- which(!has_match)
+        if (length(no_match) > 0) {
+          m_key_step0 <- paste(0, step_df$lc1_id[no_match], step_df$lc2_id[no_match], sep = "_")
+          match_idx0  <- match(m_key_step0, m_key_sc)
+          has_match0  <- !is.na(match_idx0)
+          if (any(has_match0)) {
+            step_df$r[no_match[has_match0]] <- sc_sub$r[match_idx0[has_match0]]
+          }
+        }
       }
     }
 
@@ -568,23 +578,45 @@ calculate_abacus_emission <- function(abacus_data, scenario_tpm = NULL, n_iterat
 
   cstock_df <- abacus_data$carbonstock
   c_map <- numeric(0)
+  c_global_map <- numeric(0)
   if (!is.null(cstock_df) && nrow(cstock_df) > 0) {
     if ("scenario_id" %in% names(cstock_df)) {
       cstock_df <- cstock_df[cstock_df$scenario_id == 0 | is.na(cstock_df$scenario_id), , drop = FALSE]
     }
-    for (row_i in seq_len(nrow(cstock_df))) {
-      c_map[as.character(cstock_df$lc_id[row_i])] <- cstock_df$c[row_i]
+    has_czid <- "zone_id" %in% names(cstock_df) && any(cstock_df$zone_id != 0)
+    if (has_czid) {
+      k_c <- paste(cstock_df$zone_id, cstock_df$lc_id, sep = "_")
+      c_map <- stats::setNames(cstock_df$c, k_c)
+      c_glob <- cstock_df[cstock_df$zone_id == 0, , drop = FALSE]
+      if (nrow(c_glob) > 0) {
+        c_global_map <- stats::setNames(c_glob$c, as.character(c_glob$lc_id))
+      }
+    } else {
+      c_global_map <- stats::setNames(cstock_df$c, as.character(cstock_df$lc_id))
     }
   }
 
-  get_c_val <- function(lc_ids) {
-    vals <- c_map[as.character(lc_ids)]
-    vals[is.na(vals)] <- 0
-    vals
+  get_c_val <- function(zids, lc_ids) {
+    if (length(c_map) > 0) {
+      k <- paste(zids, lc_ids, sep = "_")
+      vals <- c_map[k]
+      na_idx <- which(is.na(vals))
+      if (length(na_idx) > 0) {
+        vals[na_idx] <- c_global_map[as.character(lc_ids[na_idx])]
+      }
+      vals[is.na(vals)] <- 0
+      vals
+    } else if (length(c_global_map) > 0) {
+      vals <- c_global_map[as.character(lc_ids)]
+      vals[is.na(vals)] <- 0
+      vals
+    } else {
+      rep(0, length(lc_ids))
+    }
   }
 
-  c1 <- get_c_val(all_transitions$lc1_id)
-  c2 <- get_c_val(all_transitions$lc2_id)
+  c1 <- get_c_val(all_transitions$zone_id, all_transitions$lc1_id)
+  c2 <- get_c_val(all_transitions$zone_id, all_transitions$lc2_id)
   c_emission <- ((c1 - c2) * all_transitions$trans_area * 44) / 12
 
   other_emission <- rep(0, nrow(all_transitions))
@@ -604,8 +636,12 @@ calculate_abacus_emission <- function(abacus_data, scenario_tpm = NULL, n_iterat
         ef <- ot_df$efactor[m]
         na_idx <- which(is.na(ef))
         if (length(na_idx) > 0) {
-          m0 <- match(lcids[na_idx], ot_df$lc_id)
-          ef[na_idx] <- ot_df$efactor[m0]
+          # Only fall back to global / all-zones entries (zone_id == 0)
+          ot_global <- ot_df[ot_df$zone_id == 0, , drop = FALSE]
+          if (nrow(ot_global) > 0) {
+            m0 <- match(lcids[na_idx], ot_global$lc_id)
+            ef[na_idx] <- ot_global$efactor[m0]
+          }
         }
       } else {
         m <- match(lcids, ot_df$lc_id)

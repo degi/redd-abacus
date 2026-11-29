@@ -4,6 +4,34 @@ server <- function(input, output, session) {
     source("R/abacus_projection.R")
   }
 
+  doc_download_pages <- list(
+    landcover = list(title = "Land Cover Documentation", content = landcover_info_export_ui),
+    emission = list(title = "Emission Documentation", content = emission_info_export_ui),
+    projection = list(title = "Projection Documentation", content = projection_info_export_ui),
+    economic = list(title = "Economic Trade-Off Documentation", content = economic_info_export_ui)
+  )
+
+  for (doc_key in names(doc_download_pages)) {
+    local({
+      key <- doc_key
+      page <- doc_download_pages[[key]]
+
+      output[[paste0("download_docs_", key, "_md")]] <- downloadHandler(
+        filename = function() paste0("redd-abacus-", key, "-documentation.md"),
+        content = function(file) {
+          write_documentation_download(page$content, page$title, file, "md")
+        }
+      )
+
+      output[[paste0("download_docs_", key, "_pdf")]] <- downloadHandler(
+        filename = function() paste0("redd-abacus-", key, "-documentation.pdf"),
+        content = function(file) {
+          write_documentation_download(page$content, page$title, file, "pdf")
+        }
+      )
+    })
+  }
+
   vars <-
     c("primary",
       "success",
@@ -182,6 +210,8 @@ server <- function(input, output, session) {
     scenario_list = list(),
     lc_trend_data = NULL,
     npv_list = NULL,
+    conversion_cost_matrix = NULL,
+    abacost_npv_only_mode = FALSE,
     map_pair = NULL,
     study_area_boundary = NULL,
     geo_location = NULL,
@@ -267,7 +297,7 @@ server <- function(input, output, session) {
       "is_zone_available",
       "is_cstock_list",
       "is_lc_trend",
-      "is_map_uploaded"
+      "is_map_pair"
     )
 
   conditional_v <-
@@ -284,29 +314,28 @@ server <- function(input, output, session) {
       "map_pair"
     )
 
-  ## Any land cover map is enough to show the emission UI: "other sources"
-
-  ## emission factors are applied per land cover class, so they can be shown
-
-  ## on a single map too (anything uploaded counts, not just Before/After).
-
-  output$is_map_uploaded <- reactive({
-    !is.null(v$map1_stars) || !is.null(v$map2_stars)
-  })
-
-  outputOptions(output, "is_map_uploaded", suspendWhenHidden = FALSE)
-
   mapply(function(id, val) {
     output[[id]] <- reactive({
       if (is.null(v[[val]]))
-
         return(FALSE)
-
       TRUE
     })
 
     outputOptions(output, id, suspendWhenHidden = FALSE)
   }, conditional_id, conditional_v)
+
+  ## True as soon as ANY map is uploaded or restored in the project catalog
+  output$has_catalog_maps <- reactive({
+    v$map_catalog_version
+    !is.null(v$map_catalog) && length(v$map_catalog) > 0
+  })
+  outputOptions(output, "has_catalog_maps", suspendWhenHidden = FALSE)
+
+  output$is_map_uploaded <- reactive({
+    v$map_catalog_version
+    !is.null(v$map_catalog) && length(v$map_catalog) > 0
+  })
+  outputOptions(output, "is_map_uploaded", suspendWhenHidden = FALSE)
 
   other_lc_id <- function(id) {
     oid <- ifelse(id == "map1", "map2", "map1")
@@ -516,6 +545,44 @@ server <- function(input, output, session) {
     colorFactor(get_color(seq_along(ids)), ids, na.color = NA)
   }
 
+  #' Build a robust colorFactor palette ensuring all raster IDs are within the color scale domain
+  build_map_color_palette <- function(ids, is_zone = FALSE, record_id = NULL) {
+    ids <- ids[!is.na(ids)]
+    if (length(ids) == 0) return(NULL)
+
+    if (is_zone && !is.null(record_id) && !is.null(v$zone_legends[[record_id]])) {
+      zdf <- v$zone_legends[[record_id]]
+      z_ids <- as.numeric(as.character(zdf$zone_id))
+      missing_ids <- setdiff(ids, z_ids)
+      if (length(missing_ids) > 0) {
+        extra_cols <- get_legend_set_colors("Set1", nrow(zdf) + length(missing_ids))[(nrow(zdf) + 1):(nrow(zdf) + length(missing_ids))]
+        all_ids <- c(z_ids, missing_ids)
+        all_cols <- c(zdf$color, extra_cols)
+      } else {
+        all_ids <- z_ids
+        all_cols <- zdf$color
+      }
+      colorFactor(all_cols, domain = all_ids, na.color = "#808080")
+    } else if (!is_zone && !is.null(v$lc_list_df) && nrow(v$lc_list_df) > 0) {
+      lcdf <- v$lc_list_df
+      lc_ids <- as.numeric(as.character(lcdf$lc_id))
+      missing_ids <- setdiff(ids, lc_ids)
+      if (length(missing_ids) > 0) {
+        pal_set <- if (!is.null(isolate(v$lc_palette_set))) isolate(v$lc_palette_set) else "gyr"
+        extra_cols <- get_legend_set_colors(pal_set, nrow(lcdf) + length(missing_ids))[(nrow(lcdf) + 1):(nrow(lcdf) + length(missing_ids))]
+        all_ids <- c(lc_ids, missing_ids)
+        all_cols <- c(lcdf$color, extra_cols)
+      } else {
+        all_ids <- lc_ids
+        all_cols <- lcdf$color
+      }
+      colorFactor(all_cols, domain = all_ids, na.color = "#808080")
+    } else {
+      pal_set <- if (!is_zone && !is.null(isolate(v$lc_palette_set))) isolate(v$lc_palette_set) else "gyr"
+      colorFactor(get_legend_set_colors(pal_set, max(1, length(ids))), domain = ids, na.color = "#808080")
+    }
+  }
+
   ## Describe a raster's grid in the terms the overlay needs to line up:
 
   ## CRS, extent and cell resolution. Used to tell the user *why* an upload
@@ -560,28 +627,45 @@ server <- function(input, output, session) {
     )
   }
 
-  ## Returns the area of one raster cell in hectares for a stars object whose
-
-  ## CRS is projected (linear units in metres). Returns NA for geographic CRS
-
-  ## (degrees) since a simple delta-product is meaningless there.
+  ## Returns the area of one raster cell in hectares for a stars object.
+  ## Handles both projected CRS (linear units in metres) and geographic CRS
+  ## (degrees / WGS84) via mean-latitude cosine geodesic approximation.
 
   pixel_ha <- function(m) {
     if (is.null(m) || !inherits(m, "stars")) return(NA_real_)
 
-    crs_obj <- tryCatch(sf::st_crs(m), error = function(e) NA)
-
-    if (is.na(crs_obj) || sf::st_is_longlat(crs_obj)) return(NA_real_)
-
     dims <- tryCatch(stars::st_dimensions(m), error = function(e) NULL)
-
+    if (is.null(dims)) dims <- attr(m, "dimensions")
     if (is.null(dims) || is.null(dims[["x"]]) || is.null(dims[["y"]])) return(NA_real_)
 
     dx <- abs(dims[["x"]]$delta)
-
     dy <- abs(dims[["y"]]$delta)
-
     if (is.na(dx) || is.na(dy) || dx <= 0 || dy <= 0) return(NA_real_)
+
+    crs_obj <- tryCatch(sf::st_crs(m), error = function(e) NA)
+    refsys <- if (is.null(dims[["x"]]$refsys)) crs_obj else dims[["x"]]$refsys
+
+    is_ll <- FALSE
+    if (!is.na(crs_obj)) {
+      is_ll <- tryCatch(sf::st_is_longlat(crs_obj), error = function(e) FALSE)
+    }
+    if (!is_ll && !is.null(refsys)) {
+      ref_txt <- paste(refsys$input, refsys$wkt, collapse = " ")
+      is_ll <- grepl("degree|longlat|latlong|4326|wgs ?84", ref_txt, ignore.case = TRUE)
+    }
+
+    if (is_ll) {
+      y_off <- dims[["y"]]$offset
+      y_delta <- dims[["y"]]$delta
+      y_to <- dims[["y"]]$to
+      mean_lat <- 0
+      if (!is.null(y_off) && !is.null(y_delta) && !is.null(y_to) && !is.na(y_off)) {
+        mean_lat <- as.numeric(y_off) + (as.numeric(y_to) * as.numeric(y_delta)) / 2
+      }
+      dx_m <- dx * 111320 * cos(as.numeric(mean_lat) * pi / 180)
+      dy_m <- dy * 111320
+      return((dx_m * dy_m) / 10000)
+    }
 
     (dx * dy) / 10000   # m^2 -> ha
   }
@@ -1794,16 +1878,18 @@ server <- function(input, output, session) {
     )
   }
 
-  register_map_preview <- function(record_id) {
+  register_map_preview <- function(record_id, fallback_record = NULL) {
     output[[paste0("download_map_", record_id)]] <- downloadHandler(
       filename = function() {
         rec <- isolate(v$map_catalog[[record_id]])
+        if (is.null(rec)) rec <- fallback_record
         fn <- if (!is.null(rec) && !is.null(rec$name) && nzchar(rec$name)) rec$name else paste0("map_", record_id, ".tif")
         if (!grepl("\\.tif$", fn, ignore.case = TRUE)) fn <- paste0(fn, ".tif")
         fn
       },
       content = function(file) {
         rec <- isolate(v$map_catalog[[record_id]])
+        if (is.null(rec)) rec <- fallback_record
         if (!is.null(rec) && !is.null(rec$stars)) {
           stars::write_stars(rec$stars, file)
         }
@@ -1813,39 +1899,96 @@ server <- function(input, output, session) {
     output[[paste0("uploaded_map_preview_", record_id)]] <- renderPlot({
       v$map_catalog_version
       current_record <- isolate(v$map_catalog[[record_id]])
+      if (is.null(current_record)) current_record <- fallback_record
       req(current_record)
+
+      current_progress <- if (exists("map_progress", inherits = TRUE)) map_progress[[record_id]] else NULL
+      progress_render_scheduled <- FALSE
+      if (!is.null(current_progress)) {
+        current_progress$set(0.75, message = "Rendering map", detail = "Building map display")
+        on.exit(if (!progress_render_scheduled) close_map_progress(record_id), add = TRUE)
+      }
 
       is_zone <- identical(current_record$type, "Zonation map")
       stars_map <- current_record$stars
       if (is.null(stars_map)) return(NULL)
-
-      palette <- if (is_zone && !is.null(v$zone_legends[[record_id]])) {
-        zdf <- v$zone_legends[[record_id]]
-        colorFactor(zdf$color, zdf$zone_id, na.color = NA)
-      } else if (!is_zone && !is.null(v$lc_list_df) && nrow(v$lc_list_df) > 0) {
-        lcdf <- v$lc_list_df
-        colorFactor(lcdf$color, lcdf$lc_id, na.color = NA)
-      } else {
-        colorFactor(legend_pal_default, 1:length(legend_pal_default), na.color = NA)
-      }
 
       fs_id_bslib <- paste0("uploaded_", record_id, "_card_full_screen")
       fs_id_custom <- paste0("uploaded_", record_id, "_card_fullscreen")
       is_fs <- (!is.null(input[[fs_id_bslib]]) && isTRUE(input[[fs_id_bslib]])) ||
                (!is.null(input[[fs_id_custom]]) && isTRUE(input[[fs_id_custom]]))
 
-      if (inherits(stars_map, "stars_proxy")) {
-        stars_map <- tryCatch(stars::st_as_stars(stars_map), error = function(e) stars_map)
-      }
-      vals <- stars_map[[1]]
-      ids <- sort(unique(as.vector(vals)))
-      ids <- ids[!is.na(ids)]
-      if (length(ids) > 0) {
-        cols <- palette(ids)
-        breaks <- c(ids - 0.5, max(ids) + 0.5)
-        suppressMessages(plot(stars_map, col = cols, breaks = breaks, main = "", axes = FALSE, key.pos = NULL, reset = FALSE))
+      # Extract values from stars object (fast ID lookup via freq_df if available)
+      ids <- if (!is.null(current_record$freq_df) && nrow(current_record$freq_df) > 0) {
+        sort(unique(as.numeric(as.character(current_record$freq_df$id))))
       } else {
-        suppressMessages(plot(stars_map, main = "", axes = FALSE, key.pos = NULL, reset = FALSE))
+        if (inherits(stars_map, "stars_proxy")) {
+          stars_map_data <- tryCatch(stars::st_as_stars(stars_map), error = function(e) stars_map)
+          vals <- stars_map_data[[1]]
+        } else {
+          vals <- stars_map[[1]]
+        }
+        sort(unique(as.vector(vals)))
+      }
+      ids <- ids[!is.na(ids)]
+
+      palette <- build_map_color_palette(ids, is_zone = is_zone, record_id = record_id)
+
+      dims <- dim(stars_map)
+      max_dim <- if (!is.null(dims) && length(dims) >= 2) max(dims[1:2]) else 0L
+      ds_factor <- if (is_fs) {
+        if (max_dim > 1500L) as.integer(ceiling(max_dim / 1500L)) else 0L
+      } else {
+        if (max_dim > 400L) as.integer(ceiling(max_dim / 400L)) else 0L
+      }
+
+      plot_map <- if (ds_factor > 1L) {
+        tryCatch(suppressMessages(stars::st_downsample(stars_map, n = ds_factor)), error = function(e) stars_map)
+      } else {
+        stars_map
+      }
+
+      if (length(ids) > 0 && !is.null(palette)) {
+        cols <- suppressWarnings(palette(ids))
+        breaks <- c(ids - 0.5, max(ids) + 0.5)
+        suppressMessages(plot(plot_map, col = cols, breaks = breaks, main = "", axes = FALSE, key.pos = NULL, reset = FALSE, downsample = FALSE))
+
+        # Add legend if in full-screen mode
+        if (is_fs && !is.null(palette)) {
+          labels <- NULL
+          if (is_zone && !is.null(v$zone_legends[[record_id]])) {
+            zdf <- v$zone_legends[[record_id]]
+            labels <- stats::setNames(zdf$label, as.character(zdf$zone_id))
+          } else if (!is.null(v$lc_list_df)) {
+            labels <- stats::setNames(v$lc_list_df$label, as.character(v$lc_list_df$lc_id))
+          }
+
+          if (!is.null(labels)) {
+            legend_ids <- ids[ids %in% as.numeric(names(labels))]
+            if (length(legend_ids) > 0) {
+              legend_cols <- suppressWarnings(palette(legend_ids))
+              legend_labels <- labels[as.character(legend_ids)]
+              n_items <- length(legend_labels)
+              ncol <- if (n_items > 12) 3 else if (n_items > 6) 2 else 1
+              legend("topright", legend = legend_labels, pch = 22, pt.bg = legend_cols, col = legend_cols, pt.cex = 1.5,
+                     title = if (is_zone) "Zone" else "Land Cover", bty = "n", cex = 1, bg = "white", xpd = NA,
+                     ncol = ncol, y.intersp = 0.7, x.intersp = 0.5, inset = c(0.01, 0.01))
+            }
+          }
+        }
+      } else {
+        suppressMessages(plot(plot_map, main = "", axes = FALSE, key.pos = NULL, reset = FALSE, downsample = FALSE))
+      }
+
+      if (!is.null(current_progress)) {
+        current_progress$set(0.9, detail = "Sending map to browser")
+        session$onFlushed(function() {
+          if (identical(map_progress[[record_id]], current_progress)) {
+            current_progress$set(1, detail = "Map ready")
+            close_map_progress(record_id)
+          }
+        }, once = TRUE)
+        progress_render_scheduled <- TRUE
       }
     })
   }
@@ -1919,7 +2062,11 @@ server <- function(input, output, session) {
       v$scenario_list <- list()
       selected_scenario_index("")
       tryCatch({
+        tryCatch({
         update_toolbar_input_select("sel_scenario", choices = c("(No scenarios)" = ""), selected = "")
+      }, error = function(e) {
+        tryCatch(updateSelectInput(session, "sel_scenario", choices = c("(No scenarios)" = ""), selected = ""), error = function(e2) NULL)
+      })
       }, error = function(e) {
         updateSelectInput(session, "sel_scenario", choices = c("(No scenarios)" = ""), selected = "")
       })
@@ -2217,6 +2364,7 @@ server <- function(input, output, session) {
 
       v$cstock_list <- NULL
       v$npv_list <- NULL
+      v$conversion_cost_matrix <- NULL
 
       lc_legend_pal <<- NULL
 
@@ -2598,6 +2746,8 @@ server <- function(input, output, session) {
   }, ignoreInit = TRUE)
 
 observeEvent(v$map_catalog_version, {
+    if (isTRUE(v$is_restoring_project)) return()
+
     records <- isolate(v$map_catalog)
 
     landcover_records <- records[vapply(records, function(record) {
@@ -2615,34 +2765,49 @@ observeEvent(v$map_catalog_version, {
     landcover_choices <- map_choices_year(landcover_records)
 
     # Get current selections (isolated to avoid reactivity)
-
-    baseline_id <- isolate(input$analysis_map1)
-
-    comparison_id <- isolate(input$analysis_map2)
+    baseline_id <- isolate(v$matrix_map1_id)
+    if (is.null(baseline_id) || !nzchar(baseline_id) || !(baseline_id %in% landcover_ids)) {
+      baseline_id <- isolate(input$analysis_map1)
+    }
 
     # Validate baseline_id: must be one of landcover_ids
-
     if (length(baseline_id) != 1 || is.na(baseline_id) || !(baseline_id %in% landcover_ids))
-
       baseline_id <- if (length(landcover_ids) > 0) landcover_ids[1] else ""
 
     # Comparison map must be different from baseline map
-
     comparison_ids_available <- landcover_ids[landcover_ids != baseline_id]
 
-    if (length(comparison_id) != 1 || is.na(comparison_id) || !(comparison_id %in% comparison_ids_available))
+    comparison_id <- isolate(v$matrix_map2_id)
+    if (is.null(comparison_id) || !nzchar(comparison_id) || !(comparison_id %in% comparison_ids_available)) {
+      comparison_id <- isolate(input$analysis_map2)
+    }
 
+    if (length(comparison_id) != 1 || is.na(comparison_id) || !(comparison_id %in% comparison_ids_available))
       comparison_id <- if (length(comparison_ids_available) > 0) comparison_ids_available[length(comparison_ids_available)] else ""
 
-    baseline_choices <- landcover_choices[unname(landcover_choices) != comparison_id]
+    y_base <- if (nzchar(baseline_id) && !is.null(records[[baseline_id]])) suppressWarnings(as.integer(records[[baseline_id]]$year)) else NA_integer_
+    y_comp <- if (nzchar(comparison_id) && !is.null(records[[comparison_id]])) suppressWarnings(as.integer(records[[comparison_id]]$year)) else NA_integer_
 
-    comparison_choices <- landcover_choices[unname(landcover_choices) != baseline_id]
+    if (!is.na(y_base) && !is.na(y_comp) && y_base > y_comp) {
+      tmp <- baseline_id; baseline_id <- comparison_id; comparison_id <- tmp
+      tmp_y <- y_base; y_base <- y_comp; y_comp <- tmp_y
+    }
 
-    updateSelectizeInput(session, "analysis_map1", choices = baseline_choices, selected = baseline_id)
+    before_ids <- if (!is.na(y_comp)) landcover_ids[vapply(landcover_ids, function(id) records[[id]]$year < y_comp, logical(1))] else landcover_ids
+    after_ids  <- if (!is.na(y_base)) landcover_ids[vapply(landcover_ids, function(id) records[[id]]$year > y_base, logical(1))] else landcover_ids
 
-    updateSelectizeInput(session, "analysis_map2", choices = comparison_choices, selected = comparison_id)
+    baseline_choices <- landcover_choices[unname(landcover_choices) %in% before_ids]
+    comparison_choices <- landcover_choices[unname(landcover_choices) %in% after_ids]
+    if (length(baseline_choices) == 0) baseline_choices <- landcover_choices[unname(landcover_choices) != comparison_id]
+    if (length(comparison_choices) == 0) comparison_choices <- landcover_choices[unname(landcover_choices) != baseline_id]
 
-    ## Update abatement cost curve period selectors independently
+    if (!identical(isolate(input$analysis_map1), baseline_id))
+      updateSelectizeInput(session, "analysis_map1", choices = baseline_choices, selected = baseline_id)
+
+    if (!identical(isolate(input$analysis_map2), comparison_id))
+      updateSelectizeInput(session, "analysis_map2", choices = comparison_choices, selected = comparison_id)
+
+    ## Update abatement cost curve period selectors independently (year-ordered)
     ab_id1 <- isolate(input$abacost_map1)
     ab_id2 <- isolate(input$abacost_map2)
     if (length(ab_id1) != 1 || is.na(ab_id1) || !(ab_id1 %in% landcover_ids))
@@ -2650,13 +2815,28 @@ observeEvent(v$map_catalog_version, {
     ab_avail <- landcover_ids[landcover_ids != ab_id1]
     if (length(ab_id2) != 1 || is.na(ab_id2) || !(ab_id2 %in% ab_avail))
       ab_id2 <- if (length(ab_avail) > 0) ab_avail[length(ab_avail)] else ""
-    ab_choices1 <- landcover_choices[unname(landcover_choices) != ab_id2]
-    ab_choices2 <- landcover_choices[unname(landcover_choices) != ab_id1]
+    # Enforce year ordering
+    y_ab1 <- if (nzchar(ab_id1) && !is.null(records[[ab_id1]])) suppressWarnings(as.integer(records[[ab_id1]]$year)) else NA_integer_
+    y_ab2 <- if (nzchar(ab_id2) && !is.null(records[[ab_id2]])) suppressWarnings(as.integer(records[[ab_id2]]$year)) else NA_integer_
+    if (!is.na(y_ab1) && !is.na(y_ab2) && y_ab1 > y_ab2) {
+      tmp <- ab_id1; ab_id1 <- ab_id2; ab_id2 <- tmp
+      tmp_y <- y_ab1; y_ab1 <- y_ab2; y_ab2 <- tmp_y
+    }
+    ab_choices1 <- if (!is.na(y_ab2)) landcover_choices[vapply(unname(landcover_choices), function(id) {
+      r <- records[[id]]; !is.null(r) && r$year < y_ab2
+    }, logical(1))] else landcover_choices[unname(landcover_choices) != ab_id2]
+    ab_choices2 <- if (!is.na(y_ab1)) landcover_choices[vapply(unname(landcover_choices), function(id) {
+      r <- records[[id]]; !is.null(r) && r$year > y_ab1
+    }, logical(1))] else landcover_choices[unname(landcover_choices) != ab_id1]
+    if (length(ab_choices1) == 0) ab_choices1 <- landcover_choices[unname(landcover_choices) != ab_id2]
+    if (length(ab_choices2) == 0) ab_choices2 <- landcover_choices[unname(landcover_choices) != ab_id1]
     updateSelectizeInput(session, "abacost_map1", choices = ab_choices1, selected = ab_id1)
     updateSelectizeInput(session, "abacost_map2", choices = ab_choices2, selected = ab_id2)
   }, ignoreInit = FALSE)
 
   observeEvent(v$map_catalog_version, {
+    if (isTRUE(v$is_restoring_project)) return()
+
     records <- isolate(v$map_catalog)
 
     zone_records <- records[vapply(records, function(record) {
@@ -2689,7 +2869,10 @@ observeEvent(v$map_catalog_version, {
       sel_abacost_zone <- ""
     updateSelectizeInput(session, "abacost_zone_map", choices = zone_choices, selected = sel_abacost_zone)
 
-    baseline_sel <- isolate(input$analysis_map1)
+    baseline_sel <- isolate(v$matrix_map1_id)
+    if (is.null(baseline_sel) || !nzchar(baseline_sel) || !(baseline_sel %in% names(records))) {
+      baseline_sel <- isolate(input$analysis_map1)
+    }
 
     if (!nzchar(baseline_sel) || !(baseline_sel %in% names(records))) {
       lc_ids <- names(records)[vapply(records, function(r) identical(r$type, "Land cover map"), logical(1))]
@@ -2697,7 +2880,10 @@ observeEvent(v$map_catalog_version, {
       baseline_sel <- if (length(lc_ids) > 0) lc_ids[1] else ""
     }
 
-    comparison_sel <- isolate(input$analysis_map2)
+    comparison_sel <- isolate(v$matrix_map2_id)
+    if (is.null(comparison_sel) || !nzchar(comparison_sel) || !(comparison_sel %in% names(records)) || identical(comparison_sel, baseline_sel)) {
+      comparison_sel <- isolate(input$analysis_map2)
+    }
 
     if (!nzchar(comparison_sel) || !(comparison_sel %in% names(records)) || identical(comparison_sel, baseline_sel)) {
       lc_ids <- names(records)[vapply(records, function(r) identical(r$type, "Land cover map"), logical(1))]
@@ -2748,6 +2934,26 @@ observeEvent(v$map_catalog_version, {
     if (nzchar(sel1) && !is.null(records[[sel1]])) {
       v$map1_stars <- records[[sel1]]$stars
     }
+
+    ## Year-ordering: filter map2 choices to years strictly after map1
+    if (nzchar(sel1)) {
+      lc_records <- records[vapply(records, function(r) identical(r$type, "Land cover map"), logical(1))]
+      lc_records <- lc_records[order(vapply(lc_records, function(r) r$year, integer(1)))]
+      lc_choices <- map_choices_year(lc_records)
+      rec1 <- lc_records[[sel1]]
+      y1 <- if (!is.null(rec1)) suppressWarnings(as.integer(rec1$year)) else integer(0)
+      choices2 <- if (length(y1) == 1 && !is.na(y1)) {
+        lc_choices[vapply(unname(lc_choices), function(id) {
+          r <- lc_records[[id]]; !is.null(r) && r$year > y1
+        }, logical(1))]
+      } else lc_choices[unname(lc_choices) != sel1]
+      if (length(choices2) == 0) choices2 <- lc_choices[unname(lc_choices) != sel1]
+      m2 <- isolate(input$analysis_map2)
+      sel2 <- if (length(m2) == 1 && nzchar(m2) && m2 %in% unname(choices2)) m2 else {
+        if (length(choices2) > 0) unname(choices2)[length(choices2)] else ""
+      }
+      updateSelectizeInput(session, "analysis_map2", choices = choices2, selected = sel2)
+    }
   }, ignoreInit = TRUE)
 
   observeEvent(input$analysis_map2, {
@@ -2757,6 +2963,26 @@ observeEvent(v$map_catalog_version, {
 
     if (nzchar(sel2) && !is.null(records[[sel2]])) {
       v$map2_stars <- records[[sel2]]$stars
+    }
+
+    ## Year-ordering: filter map1 choices to years strictly before map2
+    if (nzchar(sel2)) {
+      lc_records <- records[vapply(records, function(r) identical(r$type, "Land cover map"), logical(1))]
+      lc_records <- lc_records[order(vapply(lc_records, function(r) r$year, integer(1)))]
+      lc_choices <- map_choices_year(lc_records)
+      rec2 <- lc_records[[sel2]]
+      y2 <- if (!is.null(rec2)) suppressWarnings(as.integer(rec2$year)) else integer(0)
+      choices1 <- if (length(y2) == 1 && !is.na(y2)) {
+        lc_choices[vapply(unname(lc_choices), function(id) {
+          r <- lc_records[[id]]; !is.null(r) && r$year < y2
+        }, logical(1))]
+      } else lc_choices[unname(lc_choices) != sel2]
+      if (length(choices1) == 0) choices1 <- lc_choices[unname(lc_choices) != sel2]
+      m1 <- isolate(input$analysis_map1)
+      sel1 <- if (length(m1) == 1 && nzchar(m1) && m1 %in% unname(choices1)) m1 else {
+        if (length(choices1) > 0) unname(choices1)[1] else ""
+      }
+      updateSelectizeInput(session, "analysis_map1", choices = choices1, selected = sel1)
     }
   }, ignoreInit = TRUE)
 
@@ -2769,6 +2995,8 @@ observeEvent(v$map_catalog_version, {
   observeEvent(list(input$ghg_analysis_map1, input$ghg_analysis_map2,
                     input$summary_analysis_map1, input$summary_analysis_map2,
                     input$emission_subtabs, v$map_catalog_version), {
+    if (isTRUE(v$is_restoring_project)) return()
+
     tab <- input$emission_subtabs
 
     if (!isTRUE(tab %in% c("GHG flux emissions", "Emissions summary")))
@@ -2813,6 +3041,10 @@ observeEvent(v$map_catalog_version, {
 
     if (length(sel1) != 1 || is.na(sel1) || !nzchar(sel1) || !(sel1 %in% lc_ids))
 
+      sel1 <- isolate(v$matrix_map1_id)
+
+    if (length(sel1) != 1 || is.na(sel1) || !nzchar(sel1) || !(sel1 %in% lc_ids))
+
       sel1 <- if (length(lc_ids) > 0) lc_ids[1] else ""
 
     candidates <- lc_ids[lc_ids != sel1]
@@ -2826,6 +3058,10 @@ observeEvent(v$map_catalog_version, {
     if (length(sel2) != 1 || is.na(sel2) || !nzchar(sel2) || !(sel2 %in% candidates))
 
       sel2 <- input$analysis_map2
+
+    if (length(sel2) != 1 || is.na(sel2) || !nzchar(sel2) || !(sel2 %in% candidates))
+
+      sel2 <- isolate(v$matrix_map2_id)
 
     if (length(sel2) != 1 || is.na(sel2) || !nzchar(sel2) || !(sel2 %in% candidates))
 
@@ -2845,17 +3081,28 @@ observeEvent(v$map_catalog_version, {
       }
     }
 
-    choices1 <- lc_choices[unname(lc_choices) != sel2]
+    y1 <- if (nzchar(sel1) && !is.null(records[[sel1]])) suppressWarnings(as.integer(records[[sel1]]$year)) else NA_integer_
+    y2 <- if (nzchar(sel2) && !is.null(records[[sel2]])) suppressWarnings(as.integer(records[[sel2]]$year)) else NA_integer_
 
-    choices2 <- lc_choices[unname(lc_choices) != sel1]
+    before_ids <- if (!is.na(y2)) lc_ids[vapply(lc_ids, function(id) records[[id]]$year < y2, logical(1))] else lc_ids
+    after_ids  <- if (!is.na(y1)) lc_ids[vapply(lc_ids, function(id) records[[id]]$year > y1, logical(1))] else lc_ids
 
-    updateSelectizeInput(session, "ghg_analysis_map1", choices = choices1, selected = sel1)
+    choices1 <- lc_choices[unname(lc_choices) %in% before_ids]
+    choices2 <- lc_choices[unname(lc_choices) %in% after_ids]
+    if (length(choices1) == 0) choices1 <- lc_choices[unname(lc_choices) != sel2]
+    if (length(choices2) == 0) choices2 <- lc_choices[unname(lc_choices) != sel1]
 
-    updateSelectizeInput(session, "ghg_analysis_map2", choices = choices2, selected = sel2)
+    if (!identical(isolate(input$ghg_analysis_map1), sel1))
+      updateSelectizeInput(session, "ghg_analysis_map1", choices = choices1, selected = sel1)
 
-    updateSelectizeInput(session, "summary_analysis_map1", choices = choices1, selected = sel1)
+    if (!identical(isolate(input$ghg_analysis_map2), sel2))
+      updateSelectizeInput(session, "ghg_analysis_map2", choices = choices2, selected = sel2)
 
-    updateSelectizeInput(session, "summary_analysis_map2", choices = choices2, selected = sel2)
+    if (!identical(isolate(input$summary_analysis_map1), sel1))
+      updateSelectizeInput(session, "summary_analysis_map1", choices = choices1, selected = sel1)
+
+    if (!identical(isolate(input$summary_analysis_map2), sel2))
+      updateSelectizeInput(session, "summary_analysis_map2", choices = choices2, selected = sel2)
 
     ## Keep the emission calculations and the other analysis views on the
 
@@ -2898,6 +3145,85 @@ observeEvent(v$map_catalog_version, {
     }
   }, ignoreNULL = FALSE, ignoreInit = FALSE)
 
+  ## Helper: build filtered lc_choices for year-ordering on emission selectors.
+  ## Returns choices for the *other* map filtered by year direction relative to
+  ## map_id. Guards against map_id not being a land cover record (e.g. zonation).
+  .emission_lc_filtered <- function(map_id, direction = c("after", "before")) {
+    direction <- match.arg(direction)
+    records <- isolate(v$map_catalog)
+    lc_records <- records[vapply(records, function(r) identical(r$type, "Land cover map"), logical(1))]
+    lc_records <- lc_records[order(vapply(lc_records, function(r) r$year, integer(1)))]
+    lc_choices <- map_choices_year(lc_records)
+    rec <- lc_records[[map_id]]
+    yr  <- if (!is.null(rec)) suppressWarnings(as.integer(rec$year)) else integer(0)
+    ## Guard: yr must be a length-1 non-NA integer
+    if (length(yr) != 1 || is.na(yr)) return(lc_choices[unname(lc_choices) != map_id])
+    if (direction == "after")
+      res <- lc_choices[vapply(unname(lc_choices), function(id) { r <- lc_records[[id]]; !is.null(r) && r$year > yr }, logical(1))]
+    else
+      res <- lc_choices[vapply(unname(lc_choices), function(id) { r <- lc_records[[id]]; !is.null(r) && r$year < yr }, logical(1))]
+    if (length(res) == 0) res <- lc_choices[unname(lc_choices) != map_id]
+    res
+  }
+
+  ## Year-ordering: interactive filtering for ghg_analysis_map1/map2
+  observeEvent(input$ghg_analysis_map1, {
+    m1 <- input$ghg_analysis_map1; req(nzchar(m1))
+    choices2 <- .emission_lc_filtered(m1, "after")
+    m2 <- isolate(input$ghg_analysis_map2)
+    sel2 <- if (length(m2) == 1 && nzchar(m2) && m2 %in% unname(choices2)) m2 else {
+      if (length(choices2) > 0) unname(choices2)[length(choices2)] else ""
+    }
+    updateSelectizeInput(session, "ghg_analysis_map2", choices = choices2, selected = sel2)
+    ## Keep summary selectors in sync
+    ms2 <- isolate(input$summary_analysis_map2)
+    sel_s2 <- if (length(ms2) == 1 && nzchar(ms2) && ms2 %in% unname(choices2)) ms2 else sel2
+    updateSelectizeInput(session, "summary_analysis_map2", choices = choices2, selected = sel_s2)
+  }, ignoreInit = TRUE)
+
+  observeEvent(input$ghg_analysis_map2, {
+    m2 <- input$ghg_analysis_map2; req(nzchar(m2))
+    choices1 <- .emission_lc_filtered(m2, "before")
+    m1 <- isolate(input$ghg_analysis_map1)
+    sel1 <- if (length(m1) == 1 && nzchar(m1) && m1 %in% unname(choices1)) m1 else {
+      if (length(choices1) > 0) unname(choices1)[1] else ""
+    }
+    updateSelectizeInput(session, "ghg_analysis_map1", choices = choices1, selected = sel1)
+    ## Keep summary selectors in sync
+    ms1 <- isolate(input$summary_analysis_map1)
+    sel_s1 <- if (length(ms1) == 1 && nzchar(ms1) && ms1 %in% unname(choices1)) ms1 else sel1
+    updateSelectizeInput(session, "summary_analysis_map1", choices = choices1, selected = sel_s1)
+  }, ignoreInit = TRUE)
+
+  ## Year-ordering: interactive filtering for summary_analysis_map1/map2
+  observeEvent(input$summary_analysis_map1, {
+    m1 <- input$summary_analysis_map1; req(nzchar(m1))
+    choices2 <- .emission_lc_filtered(m1, "after")
+    m2 <- isolate(input$summary_analysis_map2)
+    sel2 <- if (length(m2) == 1 && nzchar(m2) && m2 %in% unname(choices2)) m2 else {
+      if (length(choices2) > 0) unname(choices2)[length(choices2)] else ""
+    }
+    updateSelectizeInput(session, "summary_analysis_map2", choices = choices2, selected = sel2)
+    ## Keep ghg selectors in sync
+    mg2 <- isolate(input$ghg_analysis_map2)
+    sel_g2 <- if (length(mg2) == 1 && nzchar(mg2) && mg2 %in% unname(choices2)) mg2 else sel2
+    updateSelectizeInput(session, "ghg_analysis_map2", choices = choices2, selected = sel_g2)
+  }, ignoreInit = TRUE)
+
+  observeEvent(input$summary_analysis_map2, {
+    m2 <- input$summary_analysis_map2; req(nzchar(m2))
+    choices1 <- .emission_lc_filtered(m2, "before")
+    m1 <- isolate(input$summary_analysis_map1)
+    sel1 <- if (length(m1) == 1 && nzchar(m1) && m1 %in% unname(choices1)) m1 else {
+      if (length(choices1) > 0) unname(choices1)[1] else ""
+    }
+    updateSelectizeInput(session, "summary_analysis_map1", choices = choices1, selected = sel1)
+    ## Keep ghg selectors in sync
+    mg1 <- isolate(input$ghg_analysis_map1)
+    sel_g1 <- if (length(mg1) == 1 && nzchar(mg1) && mg1 %in% unname(choices1)) mg1 else sel1
+    updateSelectizeInput(session, "ghg_analysis_map1", choices = choices1, selected = sel_g1)
+  }, ignoreInit = TRUE)
+
   ## Build the land cover legend from the currently selected analysis maps.
 
   ## This used to be driven by the map1/map2 preview renderers, which no longer
@@ -2905,8 +3231,9 @@ observeEvent(v$map_catalog_version, {
   ## exist in the UI; without this the legend table never receives data.
 
   build_lc_legend <- function() {
-    ## Prefer the analysis selection, but fall back to the first land cover map
+    if (isTRUE(v$is_restoring_project)) return()
 
+    ## Prefer the analysis selection, but fall back to the first land cover map
     ## in the catalog so the legend appears as soon as a map is uploaded,
     ## before the user ever visits the Emission tab.
 
@@ -2921,6 +3248,7 @@ observeEvent(v$map_catalog_version, {
 
       v$cstock_list <- NULL
       v$npv_list <- NULL
+      v$conversion_cost_matrix <- NULL
 
       lc_legend_pal <<- NULL
 
@@ -2948,7 +3276,19 @@ observeEvent(v$map_catalog_version, {
     maps <- Filter(Negate(is.null), maps)
 
     ids <- unlist(lapply(maps, function(m) {
-      match_rec <- Find(function(r) !is.null(r$stars) && identical(r$stars, m), lc_records)
+      # Fast match against catalog records without full-array byte-by-byte comparison
+      match_rec <- Find(function(r) {
+        if (is.null(r$stars)) return(FALSE)
+        if (!identical(dim(r$stars), dim(m))) return(FALSE)
+        bb_r <- tryCatch(sf::st_bbox(r$stars), error = function(e) NULL)
+        bb_m <- tryCatch(sf::st_bbox(m), error = function(e) NULL)
+        if (!is.null(bb_r) && !is.null(bb_m) && !identical(bb_r, bb_m)) return(FALSE)
+        v_r <- r$stars[[1]]
+        v_m <- m[[1]]
+        n_c <- min(20L, length(v_r))
+        if (n_c > 0 && !identical(v_r[1:n_c], v_m[1:n_c])) return(FALSE)
+        TRUE
+      }, lc_records)
       freq <- if (!is.null(match_rec) && !is.null(match_rec$freq_df) && nrow(match_rec$freq_df) > 0) {
         match_rec$freq_df
       } else {
@@ -2974,7 +3314,20 @@ observeEvent(v$map_catalog_version, {
       return()
     }
 
-    update_lc_df(isolate(v$lc_list_df), lc_id_list, NULL)
+    # Collect IDs from ALL land cover catalog records (via cached freq_df),
+    # not just map1/map2.  This ensures classes present in catalog maps that
+    # are not currently selected for analysis (e.g. ID 31 in maps 3-7) are
+    # retained in the legend rather than being pruned by update_lc_df.
+    catalog_ids <- sort(unique(unlist(lapply(lc_records, function(r) {
+      if (!is.null(r$freq_df) && nrow(r$freq_df) > 0) {
+        v <- suppressWarnings(as.numeric(as.character(r$freq_df$id)))
+        v[!is.na(v)]
+      } else {
+        numeric(0)
+      }
+    }))))
+
+    update_lc_df(isolate(v$lc_list_df), lc_id_list, catalog_ids)
   }
 
   observeEvent(list(v$map_catalog_version, v$map1_stars, v$map2_stars), {
@@ -4175,6 +4528,209 @@ observeEvent(v$map_catalog_version, {
     session$sendCustomMessage("resetFileInput", "map_upload_file")
   })
 
+  ## ── Import Global Peat Map as a Zonation layer ──────────────────────────────
+  ## Crops the bundled GPM-2022 raster proxy to the reference extent, warps it to
+  ## the target grid (resampling to same CRS & cell size), and recodes classes:
+  ##   1 → Peat
+  ##   2 → Peat mixture
+  ##   3 → Mineral soil (all other non-NA cells within reference footprint)
+  ##   NA outside the reference footprint
+
+  do_import_peat_map <- function() {
+    peat_tif <- file.path(
+      app_dir,
+      "data", "peat", "GPM2022_GMC",
+      "GLOpeat_GPA22WGS_2cl_1x1km",
+      "peatGPA22WGS_2cl.tif"
+    )
+
+    if (!file.exists(peat_tif)) {
+      alt_path <- file.path("data", "peat", "GPM2022_GMC", "GLOpeat_GPA22WGS_2cl_1x1km", "peatGPA22WGS_2cl.tif")
+      if (file.exists(alt_path)) {
+        peat_tif <- alt_path
+      } else {
+        showNotification(
+          paste("Peat map file not found:", peat_tif),
+          type = "error", duration = 8
+        )
+        return()
+      }
+    }
+
+    reference <- first_map_reference_stars()
+    if (is.null(reference)) {
+      if (!is.null(v$map1_stars)) reference <- v$map1_stars
+      else if (!is.null(v$map2_stars)) reference <- v$map2_stars
+      else {
+        cat_recs <- isolate(v$map_catalog)
+        for (r in cat_recs) {
+          if (!is.null(r$stars)) {
+            reference <- r$stars
+            break
+          }
+        }
+      }
+    }
+
+    if (is.null(reference)) {
+      showNotification(
+        "Please upload at least one map before importing the peat map.",
+        type = "warning", duration = 6
+      )
+      return()
+    }
+
+    record_id <- paste0("map_", isolate(v$next_map_id))
+
+    progress <- Progress$new(session, min = 0, max = 1)
+    map_progress[[record_id]] <- progress
+    progress_complete <- FALSE
+    on.exit(if (!progress_complete) close_map_progress(record_id), add = TRUE)
+
+    progress$set(0.1, message = "Importing peat map", detail = "Reading peat map proxy")
+
+    peat_proxy <- tryCatch(
+      stars::read_stars(peat_tif, proxy = TRUE),
+      error = function(e) NULL
+    )
+
+    if (is.null(peat_proxy)) {
+      showNotification("Could not read peat map file.", type = "error", duration = 8)
+      progress_complete <- TRUE
+      return()
+    }
+
+    progress$set(0.3, detail = "Cropping peat map to study area")
+
+    # Compute bounding box of reference map in WGS84 coordinates
+    ref_box <- sf::st_bbox(reference)
+    if (!sf::st_is_longlat(reference)) {
+      ref_poly <- sf::st_as_sfc(ref_box)
+      ref_poly_4326 <- tryCatch(sf::st_transform(ref_poly, 4326), error = function(e) NULL)
+      crop_box <- if (!is.null(ref_poly_4326)) sf::st_bbox(ref_poly_4326) else ref_box
+    } else {
+      crop_box <- ref_box
+    }
+
+    # Buffer crop_box by 0.05 degrees (~5 km) so boundaries during resampling are clean
+    crop_box["xmin"] <- max(-180, crop_box["xmin"] - 0.05)
+    crop_box["ymin"] <- max(-90,  crop_box["ymin"] - 0.05)
+    crop_box["xmax"] <- min(180,  crop_box["xmax"] + 0.05)
+    crop_box["ymax"] <- min(90,   crop_box["ymax"] + 0.05)
+
+    peat_crop <- tryCatch(sf::st_crop(peat_proxy, crop_box), error = function(e) NULL)
+    if (is.null(peat_crop)) {
+      showNotification("Failed to crop peat map to study area extent.", type = "error", duration = 8)
+      progress_complete <- TRUE
+      return()
+    }
+
+    peat_local <- tryCatch(stars::st_as_stars(peat_crop), error = function(e) NULL)
+    if (is.null(peat_local)) {
+      showNotification("Failed to load cropped peat raster into memory.", type = "error", duration = 8)
+      progress_complete <- TRUE
+      return()
+    }
+
+    progress$set(0.5, detail = "Aligning to map grid")
+
+    warped <- tryCatch(
+      stars::st_warp(peat_local, reference, method = "near", no_data_value = -9999),
+      error = function(e) NULL
+    )
+
+    if (is.null(warped)) {
+      showNotification("Could not align the peat map to the current project grid.", type = "error", duration = 8)
+      progress_complete <- TRUE
+      return()
+    }
+
+    progress$set(0.7, detail = "Classifying soil zones")
+
+    # Ensure reference map is materialized to get actual in-memory cell values
+    ref_stars <- if (inherits(reference, "stars_proxy")) {
+      tryCatch(stars::st_as_stars(reference), error = function(e) reference)
+    } else {
+      reference
+    }
+    if (any(dim(ref_stars) == 1)) ref_stars <- abind::adrop(ref_stars)
+    ref_stars <- ref_stars[1]
+
+    ref_mat  <- ref_stars[[1]]
+    peat_mat <- warped[[1]]
+
+    # Map boundary mask: only cells where reference map is not NA
+    valid_mask <- !is.na(ref_mat)
+
+    # Initialize with NA so all cells outside the study area boundary are NA
+    out_mat <- matrix(NA_integer_, nrow = nrow(ref_mat), ncol = ncol(ref_mat))
+
+    is_p1  <- valid_mask & (!is.na(peat_mat) & peat_mat == 1)
+    is_p2  <- valid_mask & (!is.na(peat_mat) & peat_mat == 2)
+    is_min <- valid_mask & !is_p1 & !is_p2
+
+    out_mat[is_p1]  <- 1L
+    out_mat[is_p2]  <- 2L
+    out_mat[is_min] <- 3L
+    out_mat[!valid_mask] <- NA_integer_
+
+    warped[[1]] <- out_mat
+
+    progress$set(0.85, detail = "Registering zonation map")
+
+    freq <- get_raster_freq_df(warped, NULL)
+
+    peat_labels <- c("1" = "Peat", "2" = "Peat mixture", "3" = "Mineral soil")
+    peat_colors <- c("1" = "#8B4513", "2" = "#D2B48C", "3" = "#A8C090")
+    peat_descs  <- c("1" = "Peat dominated",
+                     "2" = "Peat in soil mosaic",
+                     "3" = "Mineral soil")
+
+    peat_zone_df <- data.frame(
+      zone_id     = freq$id,
+      color       = unname(peat_colors[as.character(freq$id)]),
+      label       = unname(peat_labels[as.character(freq$id)]),
+      description = unname(peat_descs[as.character(freq$id)]),
+      area        = freq$area,
+      stringsAsFactors = FALSE
+    )
+
+    finalize_map_registration(
+      record_id      = record_id,
+      map            = warped,
+      sf_data        = NULL,
+      map_year       = NULL,
+      map_label      = "Peat zonation",
+      is_landcover   = FALSE,
+      file           = NULL,
+      progress       = progress,
+      type           = "Zonation map",
+      custom_zone_df = peat_zone_df
+    )
+
+    zone_legend_pal <<- colorFactor(
+      peat_zone_df$color,
+      peat_zone_df$zone_id,
+      na.color = NA
+    )
+
+    showNotification(
+      "Peat zonation map successfully imported!",
+      type = "message", duration = 6
+    )
+
+    progress_complete <- TRUE
+  }
+
+  observeEvent(input$import_peat_map_btn, {
+    do_import_peat_map()
+  })
+
+  observeEvent(input$import_peat_map_btn_options, {
+    removeModal()
+    do_import_peat_map()
+  })
+
   ## The intersection preview shown in the confirmation dialog. Reads the parked
 
   ## pending upload reactively (no isolate) so the plot re-renders whenever
@@ -4350,16 +4906,28 @@ observeEvent(v$map_catalog_version, {
         m1 <- map_catalog[[zone_map_ids[1]]]$stars
         if (inherits(m1, "stars_proxy")) m1 <- stars::st_as_stars(m1)
 
+        n_ref <- prod(dim(m1)[c("x", "y")])
         z_vectors <- list(as.integer(m1[[1]]))
+        zone_map_ids_used <- zone_map_ids[1]
         for (k in 2:length(zone_map_ids)) {
           mk <- map_catalog[[zone_map_ids[k]]]$stars
           if (inherits(mk, "stars_proxy")) mk <- stars::st_as_stars(mk)
-          mk_aligned <- align_stars_to_reference(mk, m1)
-          z_vectors[[k]] <- as.integer(mk_aligned[[1]])
+          mk_aligned <- reproject_and_align(mk, m1)
+          if (is.null(mk_aligned)) {
+            warning("Zone map '", zone_map_ids[k], "' could not be aligned to the reference grid; it will be excluded from zone combination.")
+            next
+          }
+          mk_vec <- as.integer(mk_aligned[[1]])
+          if (length(mk_vec) != n_ref) {
+            warning("Zone map '", zone_map_ids[k], "' has wrong dimensions after alignment; it will be excluded.")
+            next
+          }
+          z_vectors[[length(z_vectors) + 1]] <- mk_vec
+          zone_map_ids_used <- c(zone_map_ids_used, zone_map_ids[k])
         }
 
         z_df <- as.data.frame(z_vectors)
-        names(z_df) <- paste0("zone_", zone_map_ids)
+        names(z_df) <- paste0("zone_", zone_map_ids_used)
 
         valid <- apply(z_df, 1, function(r) any(!is.na(r) & r != 0L))
         combo_unique <- unique(z_df[valid, , drop = FALSE])
@@ -4374,7 +4942,7 @@ observeEvent(v$map_catalog_version, {
             combo_unique$composite_id <- valid_ids[seq_len(nrow(combo_unique))]
         }
 
-        map_rids <- zone_map_ids
+        map_rids <- zone_map_ids_used
         combo_unique$composite_label <- apply(
           combo_unique[, paste0("zone_", map_rids), drop = FALSE], 1,
           function(row) {
@@ -4511,7 +5079,7 @@ observeEvent(v$map_catalog_version, {
                                          shp_saved_path = NULL, map_year = NULL,
                                          map_label = NULL, is_landcover = TRUE,
                                          file = NULL, progress = NULL,
-                                         type = NULL) {
+                                         type = NULL, custom_zone_df = NULL) {
     map_type <- if (!is.null(type)) type else if (is_landcover) "Land cover map" else "Zonation map"
 
     is_landcover <- identical(map_type, "Land cover map")
@@ -4544,16 +5112,19 @@ observeEvent(v$map_catalog_version, {
 
       init_pal <- "default"
 
-      init_cols <- get_legend_set_colors(init_pal, length(z_ids))
-
-      init_df <- data.frame(
-        zone_id = z_ids,
-        color = init_cols,
-        label = paste0("Zone_", z_ids),
-        description = "",
-        area = z_areas,
-        stringsAsFactors = FALSE
-      )
+      init_df <- if (!is.null(custom_zone_df) && is.data.frame(custom_zone_df)) {
+        custom_zone_df
+      } else {
+        init_cols <- get_legend_set_colors(init_pal, length(z_ids))
+        data.frame(
+          zone_id = z_ids,
+          color = init_cols,
+          label = paste0("Zone_", z_ids),
+          description = "",
+          area = z_areas,
+          stringsAsFactors = FALSE
+        )
+      }
 
       v$zone_legends[[record_id]] <- init_df
 
@@ -4573,7 +5144,10 @@ observeEvent(v$map_catalog_version, {
           sf::st_read(shp_saved_path, quiet = TRUE)
         } else if (!is.null(map)) {
           m <- if (inherits(map, "stars_proxy")) stars::st_as_stars(map) else map
-          sf::st_as_sf(m, as_points = FALSE, merge = TRUE)
+          n_pix <- prod(dim(m)[1:2])
+          down_factor <- if (n_pix > 2000000) max(2L, as.integer(ceiling(sqrt(n_pix / 1000000)))) else 1L
+          m_disp <- if (down_factor > 1L) stars::st_downsample(m, n = down_factor) else m
+          sf::st_as_sf(m_disp, as_points = FALSE, merge = TRUE)
         } else NULL
         if (!is.null(src) && inherits(src, "sf") && nrow(src) > 0) {
           ## Normalise zone_id column
@@ -4642,164 +5216,8 @@ observeEvent(v$map_catalog_version, {
 
     v$map_catalog <- records
 
-    ## The preview for this card is registered by the renderPlot() below, which
-
-    ## reads the record back out of v$map_catalog. There is no separate
-
-    ## register_map_preview() helper: earlier code called one that was never
-
-    ## defined, which raised "could not find function register_map_preview" and
-
-    ## aborted every upload.
-
-    output[[paste0("uploaded_map_preview_", record_id)]] <- renderPlot({
-      ## Depend on the catalog version so that edits made to a registered map
-
-      ## (e.g. cropping the catalog to a shared intersection) invalidate and
-
-      ## re-render every preview, not just newly added ones.
-
-      v$map_catalog_version
-
-      current_record <- isolate(v$map_catalog[[record_id]])
-
-      if (is.null(current_record))
-
-        current_record <- record
-
-      current_progress <- map_progress[[record_id]]
-
-      progress_render_scheduled <- FALSE
-
-      if (!is.null(current_progress)) {
-        current_progress$set(0.75, message = "Rendering map", detail = "Building map display")
-
-        on.exit(if (!progress_render_scheduled) close_map_progress(record_id), add = TRUE)
-      }
-
-      is_zone <- identical(current_record$type, "Zonation map")
-
-      # Get the stars object directly
-
-      stars_map <- current_record$stars
-
-      # Create color palette
-
-      palette <- if (is_zone && !is.null(v$zone_legends[[record_id]])) {
-        zdf <- v$zone_legends[[record_id]]
-
-        colorFactor(zdf$color, zdf$zone_id, na.color = NA)
-      } else if (!is_zone && !is.null(v$lc_list_df) && nrow(v$lc_list_df) > 0) {
-        lcdf <- v$lc_list_df
-
-        colorFactor(lcdf$color, lcdf$lc_id, na.color = NA)
-      } else {
-        map_preview_palette(current_record$stars, current_record$sf)
-      }
-
-      # Plot using stars::plot (S3 method)
-
-      if (!is.null(stars_map)) {
-        # Establish reactive dependency on fullscreen state
-
-        # bslib auto-creates <card_id>_full_screen (with underscore), custom JS creates <card_id>_fullscreen (without)
-
-        fs_id_bslib <- paste0("uploaded_", record_id, "_card_full_screen")
-
-        fs_id_custom <- paste0("uploaded_", record_id, "_card_fullscreen")
-
-        is_fs <- (!is.null(input[[fs_id_bslib]]) && isTRUE(input[[fs_id_bslib]])) ||
-                 (!is.null(input[[fs_id_custom]]) && isTRUE(input[[fs_id_custom]]))
-
-        if (!is.null(palette)) {
-          # Get colors for the raster values
-
-          # Extract values from stars object
-
-          if (inherits(stars_map, "stars_proxy")) {
-            # For stars_proxy, read the data first
-
-            stars_map_data <- stars::st_as_stars(stars_map)
-
-            vals <- stars_map_data[[1]]
-          } else {
-            vals <- stars_map[[1]]
-          }
-
-          ids <- if (!is.null(current_record$freq_df) && nrow(current_record$freq_df) > 0) {
-            sort(unique(as.numeric(as.character(current_record$freq_df$id))))
-          } else {
-            sort(unique(as.vector(vals)))
-          }
-
-          ids <- ids[!is.na(ids)]
-
-          if (length(ids) > 0) {
-            # palette is a colorFactor function - get colors for each ID
-            cols <- palette(ids)
-
-            # For discrete plotting, use breaks
-            breaks <- c(ids - 0.5, max(ids) + 0.5)
-
-            suppressMessages(plot(stars_map, col = cols, breaks = breaks, main = "", axes = FALSE, key.pos = NULL, reset = FALSE, downsample = if (is_fs) FALSE else TRUE))
-
-            # Add legend if in full-screen mode
-
-            if (is_fs && !is.null(palette)) {
-              # Get labels for legend
-
-              labels <- NULL
-
-              if (is_zone && !is.null(v$zone_legends[[record_id]])) {
-                zdf <- v$zone_legends[[record_id]]
-
-                labels <- stats::setNames(zdf$label, as.character(zdf$zone_id))
-              } else if (!is.null(v$lc_list_df)) {
-                labels <- stats::setNames(v$lc_list_df$label, as.character(v$lc_list_df$lc_id))
-              }
-
-              if (!is.null(labels)) {
-                legend_ids <- ids[ids %in% as.numeric(names(labels))]
-
-                if (length(legend_ids) > 0) {
-                  legend_cols <- palette(legend_ids)
-
-                  legend_labels <- labels[as.character(legend_ids)]
-
-                  # Compact legend: multiple columns, smaller text, less spacing
-
-                  n_items <- length(legend_labels)
-
-                  ncol <- if (n_items > 12) 3 else if (n_items > 6) 2 else 1
-
-                  legend("topright", legend = legend_labels, pch = 22, pt.bg = legend_cols, col = legend_cols, pt.cex = 1.5,
-                         title = "Land Cover", bty = "n", cex = 1, bg = "white", xpd = NA,
-                         ncol = ncol, y.intersp = 0.7, x.intersp = 0.5, inset = c(0.01, 0.01))
-                }
-              }
-            }
-          } else {
-            suppressMessages(plot(stars_map, main = "", axes = FALSE, key.pos = NULL, reset = FALSE))
-          }
-        } else {
-          suppressMessages(plot(stars_map, main = "", axes = FALSE, key.pos = NULL, reset = FALSE))
-        }
-      }
-
-      if (!is.null(current_progress)) {
-        current_progress$set(0.9, detail = "Sending map to browser")
-
-        session$onFlushed(function() {
-          if (identical(map_progress[[record_id]], current_progress)) {
-            current_progress$set(1, detail = "Map ready")
-
-            close_map_progress(record_id)
-          }
-        }, once = TRUE)
-
-        progress_render_scheduled <- TRUE
-      }
-    })
+    ## Register preview and download handlers for this card
+    register_map_preview(record_id, fallback_record = record)
 
     new_card_ui <- build_map_card_ui(record)
 
@@ -4914,6 +5332,8 @@ observeEvent(v$map_catalog_version, {
 
   matrix_map2_user_set <- FALSE
 
+  matrix_map1_sent <- NULL
+
   matrix_map2_sent <- NULL
 
   ## Land cover change matrix computed for the maps chosen in the
@@ -4954,19 +5374,19 @@ observeEvent(v$map_catalog_version, {
   ## in which case only `map1` is returned and the UI shows the area chart.
 
   matrix_selection <- reactive({
+    recs <- isolate(v$map_catalog)
+
     id1 <- input$matrix_map1
 
-    if (is.null(id1) || !nzchar(id1))
-
-      id1 <- input$analysis_map1
+    if (is.null(id1) || !nzchar(id1) || !(id1 %in% names(recs))) {
+      id1 <- v$matrix_map1_id %||% input$analysis_map1
+    }
 
     id2 <- input$matrix_map2
 
-    if (is.null(id2) || is.na(id2))
-
-      id2 <- matrix_map_none
-
-    recs <- isolate(v$map_catalog)
+    if (is.null(id2) || is.na(id2) || !nzchar(id2) || (id2 != matrix_map_none && !(id2 %in% names(recs)))) {
+      id2 <- v$matrix_map2_id %||% matrix_map_none
+    }
 
     ## Only land cover maps participate; a zonation map in either slot is
 
@@ -5031,6 +5451,8 @@ observeEvent(v$map_catalog_version, {
          map2 = recs[[pair$id2]]$stars)
   })
   observe({
+    if (isTRUE(v$is_restoring_project)) return()
+
     sel <- matrix_selection()
 
     if (!is.null(sel) && !is.null(sel$rec1) && !is.null(sel$rec2)) {
@@ -5224,15 +5646,25 @@ observeEvent(v$map_catalog_version, {
   #### Land cover editing ####
 
   observeEvent(input$lc_map_list, {
+    inp <- input$lc_map_list
+    if (is.null(inp)) return()
+
     df_old <- isolate(v$lc_list_df)
 
-    inp <- input$lc_map_list
-
-    df_input <- excel_to_R(inp)
+    df_input <- tryCatch(excel_to_R(inp), error = function(e) NULL)
+    if (is.null(df_input) || nrow(df_input) == 0) return()
 
     names(df_input) <- lc_table_def
 
     df_input <- transform(df_input, lc_id = as.numeric(lc_id))
+
+    if (!is.null(df_old) && is.data.frame(df_old) &&
+        nrow(df_old) == nrow(df_input) &&
+        identical(df_old$lc_id, df_input$lc_id) &&
+        identical(df_old$label, df_input$label) &&
+        identical(df_old$color, df_input$color)) {
+      return()
+    }
 
     v$lc_list_df <- df_input
 
@@ -5416,6 +5848,298 @@ observeEvent(v$map_catalog_version, {
     toggle_popover("c_input_pop", FALSE)
   })
 
+  observeEvent(input$cstock_view_defaults_link, {
+    nav_select("emission_subtabs", selected = "emission_info", session = session)
+    session$sendCustomMessage("scrollToCarbonStockLookup", "carbon-stock-lookup")
+  })
+
+  observeEvent(input$cstock_view_reference_doc_link, {
+    removeModal()
+    nav_select("emission_subtabs", selected = "emission_info", session = session)
+    nav_select("emission_info_subtabs", selected = "Carbon Stock Reference", session = session)
+  })
+
+  pending_cstock_guesses <- reactiveVal(NULL)
+
+  apply_cstock_defaults_and_show_summary <- function(c_df, lc_df, reset_existing = FALSE) {
+    result <- apply_carbon_stock_defaults(c_df, lc_df)
+    if (result$applied == 0 && result$ambiguous == 0 && result$unmatched == 0) {
+      showNotification("All carbon-stock values are already nonzero; no defaults were applied.", type = "message")
+      toggle_popover("c_input_pop", FALSE)
+      return()
+    }
+
+    v$cstock_list <- result$carbon_stocks
+    toggle_popover("c_input_pop", FALSE)
+
+    suggestions <- Filter(Negate(is.null), result$suggestions)
+    if (length(suggestions) > 0) {
+      suggestions <- do.call(rbind, suggestions)
+    } else {
+      suggestions <- data.frame()
+    }
+    pending_cstock_guesses(list(
+      suggestions = suggestions,
+      applied_details = result$applied_details
+    ))
+    no_suggestion_count <- max(
+      0L,
+      result$ambiguous + result$unmatched - nrow(suggestions)
+    )
+
+    applied_rows <- if (nrow(result$applied_details) > 0) {
+      lapply(seq_len(nrow(result$applied_details)), function(i) {
+        tags$tr(
+          tags$td(result$applied_details$label[[i]]),
+          tags$td(result$applied_details$lookup_class[[i]]),
+          tags$td(formatC(result$applied_details$default[[i]], format = "f", digits = 2))
+        )
+      })
+    } else {
+      list(tags$tr(tags$td(colspan = 3, class = "text-muted", "No confident matches were applied.")))
+    }
+
+    suggestion_ui <- if (nrow(suggestions) > 0) {
+      tags$div(
+        tags$p(
+          "These labels were not matched confidently. Review each suggested lookup class and value; suggestions are unchecked by default."
+        ),
+        tags$div(
+          class = "table-responsive",
+          style = "max-height: 40vh; overflow-y: auto;",
+          tags$table(
+            class = "table table-sm table-striped table-bordered align-middle",
+            tags$thead(tags$tr(
+              tags$th("Use?"),
+              tags$th("Unmatched label"),
+              tags$th("Suggested class"),
+              tags$th("Guessed value (t C ha⁻¹)"),
+              tags$th("Reference range"),
+              tags$th("Match confidence")
+            )),
+            tags$tbody(lapply(seq_len(nrow(suggestions)), function(i) {
+              checkbox_id <- paste0("cstock_guess_use_", i)
+              tags$tr(
+                tags$td(checkboxInput(checkbox_id, NULL, value = FALSE, width = "auto")),
+                tags$td(suggestions$label[[i]]),
+                tags$td(suggestions$lookup_class[[i]]),
+                tags$td(formatC(suggestions$default[[i]], format = "f", digits = 2)),
+                tags$td(paste0(
+                  formatC(suggestions$minimum[[i]], format = "f", digits = 2),
+                  " - ",
+                  formatC(suggestions$maximum[[i]], format = "f", digits = 2)
+                )),
+                tags$td(paste0(round(suggestions$score[[i]] * 100), "%"))
+              )
+            }))
+          )
+        ),
+        tags$p(
+          class = "small text-muted mb-0",
+          "Accepting a suggestion only fills its current zero/unset value. Existing nonzero values will not be overwritten. Reference ranges describe observed spread, not confidence intervals."
+        )
+      )
+    } else {
+      tags$p(
+        class = "text-muted",
+        "No unmatched labels had a sufficiently similar lookup category for a suggested value."
+      )
+    }
+
+    showModal(modalDialog(
+      title = "Carbon-stock defaults applied",
+      tags$p(
+        paste0(
+          "Applied ", result$applied, " confident default(s). ",
+          if (reset_existing) {
+            "All previous values were reset before applying defaults. "
+          } else {
+            "Existing nonzero values were preserved. "
+          },
+          result$ambiguous, " ambiguous and ", result$unmatched,
+          " unmatched zero/unset row(s) were not changed automatically. ",
+          no_suggestion_count,
+          " row(s) had no sufficiently similar reference candidate."
+        )
+      ),
+      tags$div(
+        class = "alert alert-warning small",
+        tags$strong("Disclaimer: "),
+        "These defaults are estimates based on global values, not locally measured stocks. ",
+        "Carbon stocks are sensitive to local conditions; prioritize reliable local measurements or locally applicable references whenever available. ",
+        "Review the original published values and methods before use. ",
+        actionLink(
+          "cstock_view_reference_doc_link",
+          "Open the Carbon Stock Reference documentation",
+          icon = icon("arrow-up-right-from-square")
+        )
+      ),
+      tags$h6("Applied matches"),
+      tags$div(
+        class = "table-responsive",
+        tags$table(
+          class = "table table-sm table-striped table-bordered",
+          tags$thead(tags$tr(
+            tags$th("Land-cover label"),
+            tags$th("Matched lookup class"),
+            tags$th("Applied value (t C ha⁻¹)")
+          )),
+          tags$tbody(applied_rows)
+        )
+      ),
+      tags$h6("Unmatched labels and optional guesses"),
+      suggestion_ui,
+      easyClose = FALSE,
+      footer = tagList(
+        if (nrow(suggestions) > 0) actionButton(
+          "cstock_apply_guesses_btn",
+          "Apply selected guesses",
+          class = "btn-primary"
+        ),
+        actionButton(
+          "cstock_cancel_guesses_btn",
+          "Keep unmatched unchanged",
+          class = "btn-secondary"
+        )
+      ),
+      size = "l"
+    ))
+  }
+
+  observeEvent(input$cstock_apply_defaults_btn, {
+    lc_df <- isolate(v$lc_list_df)
+    c_df <- isolate(v$cstock_list)
+    if (is.null(lc_df) || nrow(lc_df) == 0 || is.null(c_df) || nrow(c_df) == 0) {
+      showNotification("Load land-cover classes before applying carbon-stock defaults.", type = "warning")
+      return()
+    }
+
+    values <- suppressWarnings(as.numeric(c_df$c))
+    populated <- !is.na(values) & is.finite(values) & values != 0
+    toggle_popover("c_input_pop", FALSE)
+
+    if (any(populated)) {
+      showModal(modalDialog(
+        title = "Existing carbon-stock values",
+        tags$p(
+          paste0(
+            sum(populated),
+            " land-cover class(es) already have nonzero carbon-stock values. Applying defaults will leave these values unchanged."
+          )
+        ),
+        tags$p(
+          "If you want the reference defaults for every class, reset all values to zero first, then apply the defaults. This will replace existing values."
+        ),
+        easyClose = TRUE,
+        footer = tagList(
+          actionButton(
+            "cstock_apply_keep_btn",
+            "Apply defaults; keep existing values",
+            class = "btn-primary"
+          ),
+          actionButton(
+            "cstock_reset_apply_btn",
+            "Reset all to 0 and apply",
+            class = "btn-danger"
+          ),
+          modalButton("Cancel")
+        ),
+        size = "m"
+      ))
+      return()
+    }
+
+    apply_cstock_defaults_and_show_summary(c_df, lc_df)
+  })
+
+  observeEvent(input$cstock_apply_keep_btn, {
+    removeModal()
+    c_df <- isolate(v$cstock_list)
+    lc_df <- isolate(v$lc_list_df)
+    if (!is.null(c_df) && nrow(c_df) > 0 && !is.null(lc_df) && nrow(lc_df) > 0) {
+      apply_cstock_defaults_and_show_summary(c_df, lc_df)
+    }
+  })
+
+  observeEvent(input$cstock_reset_apply_btn, {
+    c_df <- isolate(v$cstock_list)
+    lc_df <- isolate(v$lc_list_df)
+    removeModal()
+    if (is.null(c_df) || nrow(c_df) == 0 || is.null(lc_df) || nrow(lc_df) == 0) {
+      showNotification("Carbon stocks or land-cover classes are no longer available.", type = "error")
+      return()
+    }
+
+    c_df$c <- 0
+    v$cstock_list <- c_df[c("lc_id", "c")]
+    apply_cstock_defaults_and_show_summary(c_df[c("lc_id", "c")], lc_df, reset_existing = TRUE)
+  })
+
+  observeEvent(input$cstock_apply_guesses_btn, {
+    pending <- pending_cstock_guesses()
+    if (is.null(pending) || nrow(pending$suggestions) == 0) {
+      removeModal()
+      return()
+    }
+
+    suggestions <- pending$suggestions
+    selected <- vapply(seq_len(nrow(suggestions)), function(i) {
+      isTRUE(input[[paste0("cstock_guess_use_", i)]])
+    }, logical(1))
+    selected_suggestions <- suggestions[selected, , drop = FALSE]
+    c_df <- isolate(v$cstock_list)
+    if (nrow(selected_suggestions) > 0 && !is.null(c_df) && nrow(c_df) > 0) {
+      result <- apply_selected_carbon_stock_guesses(c_df, suggestions, selected)
+      v$cstock_list <- result$carbon_stocks
+    } else {
+      result <- list(
+        applied_details = data.frame(),
+        not_applied = nrow(selected_suggestions)
+      )
+    }
+
+    pending_cstock_guesses(NULL)
+    removeModal()
+
+    if (nrow(selected_suggestions) > 0) {
+      showModal(modalDialog(
+        title = "Selected carbon-stock guesses applied",
+        tags$p(
+          paste0(
+            "Applied ", nrow(result$applied_details), " selected guessed value(s). ",
+            result$not_applied,
+            " selected row(s) were not changed because they no longer had a zero/unset value."
+          )
+        ),
+        tags$div(
+          class = "table-responsive",
+          tags$table(
+            class = "table table-sm table-striped table-bordered",
+            tags$thead(tags$tr(
+              tags$th("Label"),
+              tags$th("Suggested class"),
+              tags$th("Applied value (t C ha⁻¹)")
+            )),
+            tags$tbody(lapply(seq_len(nrow(result$applied_details)), function(i) {
+              tags$tr(
+                tags$td(result$applied_details$label[[i]]),
+                tags$td(result$applied_details$lookup_class[[i]]),
+                tags$td(formatC(result$applied_details$default[[i]], format = "f", digits = 2))
+              )
+            }))
+          )
+        ),
+        easyClose = TRUE,
+        footer = modalButton("Close")
+      ))
+    }
+  })
+
+  observeEvent(input$cstock_cancel_guesses_btn, {
+    pending_cstock_guesses(NULL)
+    removeModal()
+  })
+
   ### Carbon stock list table
 
   cstock_table_def <- c("lc_id", "c")
@@ -5470,8 +6194,10 @@ observeEvent(v$map_catalog_version, {
 
   observeEvent(input$cstock_list, {
     inp <- input$cstock_list
+    if (is.null(inp)) return()
 
-    df_input <- excel_to_R(inp)
+    df_input <- tryCatch(excel_to_R(inp), error = function(e) NULL)
+    if (is.null(df_input) || nrow(df_input) == 0) return()
 
     names(df_input) <- c("lc_id", "color", "lc", "c")
 
@@ -5482,7 +6208,17 @@ observeEvent(v$map_catalog_version, {
 
     df_input[is.na(df_input)] <- 0
 
-    v$cstock_list <- df_input[cstock_table_def]
+    new_cstock <- df_input[cstock_table_def]
+    old_cstock <- isolate(v$cstock_list)
+
+    if (!is.null(old_cstock) && is.data.frame(old_cstock) &&
+        nrow(old_cstock) == nrow(new_cstock) &&
+        identical(old_cstock$lc_id, new_cstock$lc_id) &&
+        isTRUE(all.equal(as.numeric(old_cstock$c), as.numeric(new_cstock$c)))) {
+      return()
+    }
+
+    v$cstock_list <- new_cstock
   })
 
   ### NET PRESENT VALUE (NPV) & ECONOMIC TRADE-OFF ##########
@@ -5503,11 +6239,12 @@ observeEvent(v$map_catalog_version, {
     readOnly = c(TRUE, TRUE, TRUE, FALSE)
   )
 
-  ## Automatically initialize and sync NPV data whenever active land covers change
+  ## Automatically initialize and sync NPV data & Conversion Cost-Benefit matrix whenever active land covers change
   observeEvent(v$lc_list_df, {
     lc_df <- v$lc_list_df
     if (is.null(lc_df) || nrow(lc_df) == 0) {
       v$npv_list <- NULL
+      v$conversion_cost_matrix <- NULL
       return()
     }
     cur_npv <- isolate(v$npv_list)
@@ -5520,6 +6257,19 @@ observeEvent(v$map_catalog_version, {
       }
       v$npv_list <- v$npv_list[v$npv_list$lc_id %in% lc_df$lc_id, ]
     }
+
+    cur_mat <- isolate(v$conversion_cost_matrix)
+    str_ids <- as.character(lc_df$lc_id)
+    n_lc <- length(str_ids)
+    new_mat <- matrix(0, nrow = n_lc, ncol = n_lc, dimnames = list(str_ids, str_ids))
+    if (!is.null(cur_mat) && is.matrix(cur_mat)) {
+      common_r <- intersect(rownames(cur_mat), str_ids)
+      common_c <- intersect(colnames(cur_mat), str_ids)
+      if (length(common_r) > 0 && length(common_c) > 0) {
+        new_mat[common_r, common_c] <- cur_mat[common_r, common_c]
+      }
+    }
+    v$conversion_cost_matrix <- new_mat
   })
 
   output$npv_list <- renderExcel({
@@ -5567,12 +6317,27 @@ observeEvent(v$map_catalog_version, {
   
   observeEvent(input$npv_list, {
     inp <- input$npv_list
-    df_input <- excel_to_R(inp)
+    if (is.null(inp)) return()
+
+    df_input <- tryCatch(excel_to_R(inp), error = function(e) NULL)
+    if (is.null(df_input) || nrow(df_input) == 0) return()
+
     names(df_input) <- c("lc_id", "color", "lc", "npv")
     df_input <- transform(df_input, lc_id = as.numeric(lc_id))
     suppressWarnings(df_input <- transform(df_input, npv = as.numeric(npv)))
     df_input[is.na(df_input)] <- 0
-    v$npv_list <- df_input[npv_table_def]
+
+    new_npv <- df_input[npv_table_def]
+    old_npv <- isolate(v$npv_list)
+
+    if (!is.null(old_npv) && is.data.frame(old_npv) &&
+        nrow(old_npv) == nrow(new_npv) &&
+        identical(old_npv$lc_id, new_npv$lc_id) &&
+        isTRUE(all.equal(as.numeric(old_npv$npv), as.numeric(new_npv$npv)))) {
+      return()
+    }
+
+    v$npv_list <- new_npv
   })
 
   observeEvent(input$npv_set_zero_btn, {
@@ -5607,43 +6372,1136 @@ observeEvent(v$map_catalog_version, {
     })
   })
 
-  ### ABATEMENT COST CURVE WIDGET (DEMO) ###################
+  observeEvent(input$npv_view_defaults_link, {
+    toggle_popover("npv_menu_pop", FALSE)
+    nav_select("economic_subtabs", selected = "economic_info", session = session)
+    session$sendCustomMessage("scrollToNpvLookup", "npv-default-lookup")
+  })
 
-  ## Update abacost_map2 choices when abacost_map1 changes (completely self-contained)
+  observeEvent(input$npv_view_reference_doc_link, {
+    removeModal()
+    nav_select("economic_subtabs", selected = "economic_info", session = session)
+    nav_select("economic_info_subtabs", selected = "Land Use NPV References", session = session)
+  })
+
+  pending_npv_guesses <- reactiveVal(NULL)
+
+  apply_npv_defaults_and_show_summary <- function(npv_df, lc_df, reset_existing = FALSE) {
+    result <- apply_npv_defaults(npv_df, lc_df)
+    if (result$applied == 0 && result$ambiguous == 0 && result$unmatched == 0) {
+      showNotification("All NPV values are already nonzero; no defaults were applied.", type = "message")
+      toggle_popover("npv_menu_pop", FALSE)
+      return()
+    }
+
+    v$npv_list <- result$npv_values
+    toggle_popover("npv_menu_pop", FALSE)
+
+    suggestions <- Filter(Negate(is.null), result$suggestions)
+    if (length(suggestions) > 0) {
+      suggestions <- do.call(rbind, suggestions)
+    } else {
+      suggestions <- data.frame()
+    }
+    pending_npv_guesses(list(suggestions = suggestions))
+    no_suggestion_count <- max(
+      0L,
+      result$ambiguous + result$unmatched - nrow(suggestions)
+    )
+
+    applied_rows <- if (nrow(result$applied_details) > 0) {
+      lapply(seq_len(nrow(result$applied_details)), function(i) {
+        tags$tr(
+          tags$td(result$applied_details$label[[i]]),
+          tags$td(result$applied_details$lookup_class[[i]]),
+          tags$td(formatC(result$applied_details$default[[i]], format = "f", digits = 2))
+        )
+      })
+    } else {
+      list(tags$tr(tags$td(colspan = 3, class = "text-muted", "No confident matches were applied.")))
+    }
+
+    suggestion_ui <- if (nrow(suggestions) > 0) {
+      tags$div(
+        tags$p(
+          "These labels were not matched confidently. Review each suggested lookup class and value; suggestions are unchecked by default."
+        ),
+        tags$div(
+          class = "table-responsive",
+          style = "max-height: 40vh; overflow-y: auto;",
+          tags$table(
+            class = "table table-sm table-striped table-bordered align-middle",
+            tags$thead(tags$tr(
+              tags$th("Use?"),
+              tags$th("Unmatched label"),
+              tags$th("Suggested class"),
+              tags$th("Guessed value (US$ ha⁻¹)"),
+              tags$th("Reference range"),
+              tags$th("Match confidence")
+            )),
+            tags$tbody(lapply(seq_len(nrow(suggestions)), function(i) {
+              checkbox_id <- paste0("npv_guess_use_", i)
+              tags$tr(
+                tags$td(checkboxInput(checkbox_id, NULL, value = FALSE, width = "auto")),
+                tags$td(suggestions$label[[i]]),
+                tags$td(suggestions$lookup_class[[i]]),
+                tags$td(formatC(suggestions$default[[i]], format = "f", digits = 2)),
+                tags$td(paste0(
+                  formatC(suggestions$minimum[[i]], format = "f", digits = 2),
+                  " - ",
+                  formatC(suggestions$maximum[[i]], format = "f", digits = 2)
+                )),
+                tags$td(paste0(round(suggestions$score[[i]] * 100), "%"))
+              )
+            }))
+          )
+        ),
+        tags$p(
+          class = "small text-muted mb-0",
+          "Accepting a suggestion only fills its current zero/unset value. Existing nonzero values are preserved. The range is observed spread, not a confidence interval."
+        )
+      )
+    } else {
+      tags$p(
+        class = "text-muted",
+        "No unmatched labels had a sufficiently similar lookup category for a suggested value."
+      )
+    }
+
+    showModal(modalDialog(
+      title = "NPV defaults applied",
+      tags$p(
+        paste0(
+          "Applied ", result$applied, " confident default(s). ",
+          if (reset_existing) {
+            "All previous values were reset before applying defaults. "
+          } else {
+            "Existing nonzero values were preserved. "
+          },
+          result$ambiguous, " ambiguous and ", result$unmatched,
+          " unmatched zero/unset row(s) were not changed automatically. ",
+          no_suggestion_count,
+          " row(s) had no sufficiently similar reference candidate."
+        )
+      ),
+      tags$div(
+        class = "alert alert-warning small",
+        tags$strong("Disclaimer: "),
+        "These defaults are broad global proxies, not locally calibrated NPV estimates. ",
+        "NPV depends strongly on local yields, prices, costs, discount rates, time horizons, and accounting basis; prioritize local data and locally applicable studies. ",
+        "Review the original published values and assumptions before use. ",
+        actionLink(
+          "npv_view_reference_doc_link",
+          "Open the Land Use NPV References documentation",
+          icon = icon("arrow-up-right-from-square")
+        )
+      ),
+      tags$h6("Applied matches"),
+      tags$div(
+        class = "table-responsive",
+        tags$table(
+          class = "table table-sm table-striped table-bordered",
+          tags$thead(tags$tr(
+            tags$th("Land-cover label"),
+            tags$th("Matched lookup class"),
+            tags$th("Applied value (US$ ha⁻¹)")
+          )),
+          tags$tbody(applied_rows)
+        )
+      ),
+      tags$h6("Unmatched labels and optional guesses"),
+      suggestion_ui,
+      easyClose = FALSE,
+      footer = tagList(
+        if (nrow(suggestions) > 0) actionButton(
+          "npv_apply_guesses_btn",
+          "Apply selected guesses",
+          class = "btn-primary"
+        ),
+        actionButton(
+          "npv_cancel_guesses_btn",
+          "Keep unmatched unchanged",
+          class = "btn-secondary"
+        )
+      ),
+      size = "l"
+    ))
+  }
+
+  observeEvent(input$npv_apply_defaults_btn, {
+    lc_df <- isolate(v$lc_list_df)
+    npv_df <- isolate(v$npv_list)
+    if (is.null(lc_df) || nrow(lc_df) == 0 || is.null(npv_df) || nrow(npv_df) == 0) {
+      showNotification("Load land-cover classes before applying NPV defaults.", type = "warning")
+      return()
+    }
+
+    values <- suppressWarnings(as.numeric(npv_df$npv))
+    populated <- !is.na(values) & is.finite(values) & values != 0
+    toggle_popover("npv_menu_pop", FALSE)
+
+    if (any(populated)) {
+      showModal(modalDialog(
+        title = "Existing NPV values",
+        tags$p(
+          paste0(
+            sum(populated),
+            " land-cover class(es) already have nonzero NPV values. Applying defaults will leave these values unchanged."
+          )
+        ),
+        tags$p(
+          "If you want the reference defaults for every class, reset all values to zero first, then apply the defaults. This will replace existing values."
+        ),
+        easyClose = TRUE,
+        footer = tagList(
+          actionButton(
+            "npv_apply_keep_btn",
+            "Apply defaults; keep existing values",
+            class = "btn-primary"
+          ),
+          actionButton(
+            "npv_reset_apply_btn",
+            "Reset all to 0 and apply",
+            class = "btn-danger"
+          ),
+          modalButton("Cancel")
+        ),
+        size = "m"
+      ))
+      return()
+    }
+
+    apply_npv_defaults_and_show_summary(npv_df, lc_df)
+  })
+
+  observeEvent(input$npv_apply_keep_btn, {
+    removeModal()
+    npv_df <- isolate(v$npv_list)
+    lc_df <- isolate(v$lc_list_df)
+    if (is.null(npv_df) || nrow(npv_df) == 0 || is.null(lc_df) || nrow(lc_df) == 0) {
+      showNotification("NPV values or land-cover classes are no longer available.", type = "error")
+      return()
+    }
+    apply_npv_defaults_and_show_summary(npv_df, lc_df)
+  })
+
+  observeEvent(input$npv_reset_apply_btn, {
+    npv_df <- isolate(v$npv_list)
+    lc_df <- isolate(v$lc_list_df)
+    removeModal()
+    if (is.null(npv_df) || nrow(npv_df) == 0 || is.null(lc_df) || nrow(lc_df) == 0) {
+      showNotification("NPV values or land-cover classes are no longer available.", type = "error")
+      return()
+    }
+
+    npv_df$npv <- 0
+    v$npv_list <- npv_df[c("lc_id", "npv")]
+    apply_npv_defaults_and_show_summary(npv_df[c("lc_id", "npv")], lc_df, reset_existing = TRUE)
+  })
+
+  observeEvent(input$npv_apply_guesses_btn, {
+    pending <- pending_npv_guesses()
+    if (is.null(pending) || nrow(pending$suggestions) == 0) {
+      removeModal()
+      return()
+    }
+
+    suggestions <- pending$suggestions
+    selected <- vapply(seq_len(nrow(suggestions)), function(i) {
+      isTRUE(input[[paste0("npv_guess_use_", i)]])
+    }, logical(1))
+    selected_suggestions <- suggestions[selected, , drop = FALSE]
+    npv_df <- isolate(v$npv_list)
+    if (nrow(selected_suggestions) > 0 && (is.null(npv_df) || nrow(npv_df) == 0)) {
+      pending_npv_guesses(NULL)
+      removeModal()
+      showNotification("NPV values are no longer available; selected guesses were not applied.", type = "error")
+      return()
+    }
+    if (nrow(selected_suggestions) > 0) {
+      result <- apply_selected_npv_guesses(npv_df, suggestions, selected)
+      v$npv_list <- result$npv_values
+    } else {
+      result <- list(applied_details = data.frame(), not_applied = 0L)
+    }
+
+    pending_npv_guesses(NULL)
+    removeModal()
+    if (nrow(selected_suggestions) > 0) {
+      showModal(modalDialog(
+        title = "Selected NPV guesses applied",
+        tags$p(
+          paste0(
+            "Applied ", nrow(result$applied_details), " selected guessed value(s). ",
+            result$not_applied,
+            " selected row(s) were not changed because they no longer had a zero/unset value."
+          )
+        ),
+        tags$div(
+          class = "alert alert-warning small",
+          tags$strong("Disclaimer: "),
+          "These are broad global NPV proxies, not locally calibrated estimates. Prioritize local evidence and review the published values, rate, horizon, price year, and accounting basis in the ",
+          actionLink(
+            "npv_view_reference_doc_link",
+            "Land Use NPV References documentation",
+            icon = icon("arrow-up-right-from-square")
+          ),
+          "."
+        ),
+        tags$div(
+          class = "table-responsive",
+          tags$table(
+            class = "table table-sm table-striped table-bordered",
+            tags$thead(tags$tr(
+              tags$th("Label"),
+              tags$th("Suggested class"),
+              tags$th("Applied value (US$ ha⁻¹)")
+            )),
+            tags$tbody(lapply(seq_len(nrow(result$applied_details)), function(i) {
+              tags$tr(
+                tags$td(result$applied_details$label[[i]]),
+                tags$td(result$applied_details$lookup_class[[i]]),
+                tags$td(formatC(result$applied_details$default[[i]], format = "f", digits = 2))
+              )
+            }))
+          )
+        ),
+        easyClose = TRUE,
+        footer = modalButton("Close")
+      ))
+    }
+  })
+
+  observeEvent(input$npv_cancel_guesses_btn, {
+    pending_npv_guesses(NULL)
+    removeModal()
+  })
+
+  ### LAND CONVERSION COST-BENEFIT MATRIX ###################
+
+  output$conversion_matrix_table <- renderExcel({
+    if (!is.null(v$lc_list_df) && nrow(v$lc_list_df) > 0) {
+      lc_df <- v$lc_list_df[c("lc_id", "color", "label")]
+      n_lc <- nrow(lc_df)
+      str_ids <- as.character(lc_df$lc_id)
+
+      cur_mat <- v$conversion_cost_matrix
+      if (is.null(cur_mat) || !is.matrix(cur_mat) ||
+          !all(str_ids %in% rownames(cur_mat)) ||
+          !all(str_ids %in% colnames(cur_mat))) {
+        cur_mat <- matrix(0, nrow = n_lc, ncol = n_lc, dimnames = list(str_ids, str_ids))
+        v$conversion_cost_matrix <- cur_mat
+      }
+
+      # Build data frame: col 1 = lc_id, col 2 = color, col 3 = label (From), cols 4..(3+n_lc) = matrix columns (To)
+      mat_df <- as.data.frame(cur_mat[str_ids, str_ids, drop = FALSE], stringsAsFactors = FALSE)
+      colnames(mat_df) <- paste0("to_", str_ids)
+      df <- cbind(
+        data.frame(
+          lc_id = lc_df$lc_id,
+          color = lc_df$color,
+          label = lc_df$label,
+          stringsAsFactors = FALSE
+        ),
+        mat_df
+      )
+
+      col_defs <- data.frame(
+        title = c(
+          "ID",
+          " ",
+          "From \\ To",
+          vapply(seq_len(n_lc), function(i) {
+            paste0("<div>", htmltools::htmlEscape(lc_df$label[i]), "</div>")
+          }, character(1))
+        ),
+        type = c("numeric", "color", "text", rep("numeric", n_lc)),
+        render = c(NA, "square", NA, rep(NA, n_lc)),
+        align = c("center", "center", "left", rep("right", n_lc)),
+        width = c(45, 20, 140, rep(110, n_lc)),
+        readOnly = c(TRUE, TRUE, TRUE, rep(FALSE, n_lc))
+      )
+    } else {
+      df <- data.frame(
+        lc_id = integer(0),
+        color = character(0),
+        label = character(0),
+        stringsAsFactors = FALSE
+      )
+      col_defs <- data.frame(
+        title = c("ID", " ", "From \\ To"),
+        type = c("numeric", "color", "text"),
+        render = c(NA, "square", NA),
+        align = c("center", "center", "left"),
+        width = c(45, 20, 140),
+        readOnly = c(TRUE, TRUE, TRUE)
+      )
+    }
+
+    n_rows <- nrow(df)
+    t_height <- paste0(40 + n_rows * 28 + 15, "px")
+    excelTable(
+      data = df,
+      columns = col_defs,
+      tableOverflow = TRUE,
+      tableWidth = "100%",
+      allowDeleteColumn = FALSE,
+      allowRenameColumn = FALSE,
+      allowInsertColumn = FALSE,
+      allowDeleteRow = FALSE,
+      allowInsertRow = FALSE,
+      rowDrag = FALSE,
+      minDimensions = c(NA, 1),
+      tableHeight = t_height,
+      autoIncrement = TRUE,
+      csvFileName = "conversion_cost_matrix",
+      includeHeadersOnDownload = TRUE
+    )
+  })
+
+  observeEvent(input$conversion_matrix_table, {
+    inp <- input$conversion_matrix_table
+    if (is.null(inp)) return()
+
+    df_input <- tryCatch(excel_to_R(inp), error = function(e) NULL)
+    if (is.null(df_input) || nrow(df_input) == 0) return()
+    req(v$lc_list_df)
+    lc_df <- isolate(v$lc_list_df)
+    n_lc <- nrow(lc_df)
+    if (ncol(df_input) < 3 + n_lc || nrow(df_input) < n_lc) return()
+
+    mat_raw <- df_input[seq_len(n_lc), 4:(3 + n_lc), drop = FALSE]
+    mat_num <- matrix(suppressWarnings(as.numeric(unlist(mat_raw))), nrow = n_lc, ncol = n_lc)
+    mat_num[is.na(mat_num)] <- 0
+    str_ids <- as.character(lc_df$lc_id)
+    rownames(mat_num) <- str_ids
+    colnames(mat_num) <- str_ids
+
+    old_mat <- isolate(v$conversion_cost_matrix)
+    if (!is.null(old_mat) && is.matrix(old_mat) &&
+        identical(dim(old_mat), dim(mat_num)) &&
+        isTRUE(all.equal(as.numeric(old_mat), as.numeric(mat_num)))) {
+      return()
+    }
+
+    v$conversion_cost_matrix <- mat_num
+  })
+
+  observeEvent(input$conversion_set_zero_btn, {
+    req(v$lc_list_df)
+    str_ids <- as.character(v$lc_list_df$lc_id)
+    n_lc <- length(str_ids)
+    v$conversion_cost_matrix <- matrix(0, nrow = n_lc, ncol = n_lc, dimnames = list(str_ids, str_ids))
+  })
+
+  output$download_conversion_csv <- downloadHandler(
+    filename = function() {
+      paste0("conversion_cost_benefit_", format(Sys.Date(), "%Y%m%d"), ".csv")
+    },
+    content = function(file) {
+      req(v$lc_list_df)
+      lc_df <- v$lc_list_df
+      str_ids <- as.character(lc_df$lc_id)
+      n_lc <- length(str_ids)
+      cur_mat <- v$conversion_cost_matrix
+      if (is.null(cur_mat) || !is.matrix(cur_mat)) {
+        cur_mat <- matrix(0, nrow = n_lc, ncol = n_lc, dimnames = list(str_ids, str_ids))
+      }
+      mat_df <- as.data.frame(cur_mat[str_ids, str_ids, drop = FALSE], stringsAsFactors = FALSE)
+      colnames(mat_df) <- lc_df$label
+      out_df <- cbind(
+        data.frame(
+          from_lc_id = lc_df$lc_id,
+          from_label = lc_df$label,
+          stringsAsFactors = FALSE
+        ),
+        mat_df
+      )
+      write.csv(out_df, file, row.names = FALSE)
+    }
+  )
+
+  observeEvent(input$upload_conversion_csv, {
+    req(input$upload_conversion_csv, v$lc_list_df)
+    lc_df <- isolate(v$lc_list_df)
+    str_ids <- as.character(lc_df$lc_id)
+    n_lc <- length(str_ids)
+
+    tryCatch({
+      ext_df <- utils::read.csv(input$upload_conversion_csv$datapath, stringsAsFactors = FALSE, check.names = FALSE)
+      if ("from_lc_id" %in% colnames(ext_df)) {
+        num_cols <- setdiff(colnames(ext_df), c("from_lc_id", "from_label", "color"))
+        if (length(num_cols) >= n_lc && nrow(ext_df) >= n_lc) {
+          num_mat <- as.matrix(ext_df[seq_len(n_lc), num_cols[seq_len(n_lc)], drop = FALSE])
+          mode(num_mat) <- "numeric"
+          num_mat[is.na(num_mat)] <- 0
+          dimnames(num_mat) <- list(str_ids, str_ids)
+          v$conversion_cost_matrix <- num_mat
+          showNotification("Conversion cost-benefit matrix successfully imported!", type = "message")
+          return()
+        }
+      } else if (nrow(ext_df) >= n_lc && ncol(ext_df) >= n_lc) {
+        num_mat <- as.matrix(ext_df[seq_len(n_lc), seq_len(n_lc), drop = FALSE])
+        mode(num_mat) <- "numeric"
+        num_mat[is.na(num_mat)] <- 0
+        dimnames(num_mat) <- list(str_ids, str_ids)
+        v$conversion_cost_matrix <- num_mat
+        showNotification("Conversion cost-benefit matrix successfully imported!", type = "message")
+        return()
+      }
+      showNotification("CSV format does not match current land cover classes.", type = "warning")
+    }, error = function(e) {
+      showNotification(paste0("Error importing CSV: ", conditionMessage(e)), type = "error")
+    })
+  })
+
+  ### ABATEMENT COST CURVE WIDGET ###################
+
+  ## Baseline configuration state (base period, iteration, and zone map)
+  abacost_base_cfg <- reactiveValues(
+    map1      = NULL,
+    map2      = NULL,
+    iteration = 4L,
+    zone_map  = "",
+    flux_sources = NULL,
+    flux_initialized = FALSE
+  )
+
+  abacost_flux_initialized <- reactiveVal(FALSE)
+
+  ## Helper: return flux sources allowed for the currently selected historical zone_map_id.
+  ## Sources restricted to a specific zonation map (z:<map_id>:<zid>) are only selectable
+  ## when that matching zonation map is selected in abacost_zone_map.
+  get_abacost_allowed_flux_sources <- function(zone_map_id = "") {
+    zm_id <- as.character(zone_map_id %||% "")
+    disp_df <- isolate(v$other_emission_display_df)
+    if (!is.null(disp_df) && is.data.frame(disp_df) && nrow(disp_df) > 0 && "source" %in% names(disp_df)) {
+      all_srcs <- unique(trimws(as.character(disp_df$source)))
+      all_srcs <- all_srcs[!is.na(all_srcs) & nzchar(all_srcs)]
+      if (length(all_srcs) == 0) return(character(0))
+
+      allowed <- vapply(all_srcs, function(src) {
+        rows <- disp_df[trimws(as.character(disp_df$source)) == src, , drop = FALSE]
+        req_maps <- character(0)
+        for (app_val in as.character(rows$applies_to)) {
+          if (is.na(app_val) || !nzchar(trimws(app_val))) next
+          toks <- trimws(unlist(strsplit(app_val, ";")))
+          z_toks <- toks[grepl("^z:", toks)]
+          for (zt in z_toks) {
+            parts <- strsplit(zt, ":")[[1]]
+            if (length(parts) >= 3 && parts[3] != as.character(all_id)) {
+              req_maps <- c(req_maps, parts[2])
+            }
+          }
+        }
+        req_maps <- unique(req_maps[nzchar(req_maps)])
+        if (length(req_maps) == 0) return(TRUE)
+        nzchar(zm_id) && (zm_id %in% req_maps)
+      }, logical(1))
+      return(all_srcs[allowed])
+    }
+
+    # Fallback when only v$other_emission_df is populated
+    ot_df_src <- isolate(v$other_emission_df)
+    if (is.null(ot_df_src) || !is.data.frame(ot_df_src) || nrow(ot_df_src) == 0) {
+      ot_df_src <- if (!is.null(isolate(v$abacus_data))) isolate(v$abacus_data$other_emission_factor) else NULL
+    }
+    if (is.null(ot_df_src) || !is.data.frame(ot_df_src) || nrow(ot_df_src) == 0 || !("source" %in% names(ot_df_src))) {
+      return(character(0))
+    }
+    all_srcs <- unique(trimws(as.character(ot_df_src$source)))
+    all_srcs <- all_srcs[!is.na(all_srcs) & nzchar(all_srcs)]
+    if (nzchar(zm_id)) return(all_srcs)
+
+    # Without a zonation map, only allow sources whose zone_ids are global (0 / -999)
+    # or identical across all zones in v$zone_list_df
+    z_all <- if (!is.null(isolate(v$zone_list_df)) && nrow(isolate(v$zone_list_df)) > 0) {
+      setdiff(suppressWarnings(as.numeric(isolate(v$zone_list_df$zone_id))), c(0, all_id, NA_real_))
+    } else numeric(0)
+    allowed <- vapply(all_srcs, function(src) {
+      rows <- ot_df_src[trimws(as.character(ot_df_src$source)) == src, , drop = FALSE]
+      zids <- suppressWarnings(as.numeric(as.character(rows$zone_id)))
+      if (all(is.na(zids) | zids %in% c(0, all_id))) return(TRUE)
+      if (length(z_all) > 1 && all(z_all %in% zids)) {
+        # Check if efactor is uniform across all zones per lc_id (expanded from All zones)
+        lc_u <- unique(rows$lc_id)
+        uniform <- all(vapply(lc_u, function(lid) {
+          efs <- suppressWarnings(as.numeric(as.character(rows$efactor[rows$lc_id == lid])))
+          length(unique(efs)) <= 1L
+        }, logical(1)))
+        if (uniform) return(TRUE)
+      }
+      FALSE
+    }, logical(1))
+    all_srcs[allowed]
+  }
+
+  ## Populate and sync abatement cost curve selectors whenever maps change, project loads, or tab is opened
+  update_abacost_selectors <- function(preserve_current = TRUE) {
+    if (isTRUE(isolate(v$is_restoring_project))) return()
+    records <- isolate(v$map_catalog)
+    if (is.null(records) || length(records) == 0) return()
+
+    landcover_records <- records[vapply(records, function(record) {
+      identical(record$type, "Land cover map")
+    }, logical(1))]
+    if (length(landcover_records) == 0) return()
+
+    landcover_records <- landcover_records[order(vapply(landcover_records, function(record) {
+      record$year
+    }, integer(1)))]
+
+    lc_ids <- names(landcover_records)
+    lc_choices <- map_choices_year(landcover_records)
+
+    # 1. Determine before-map (ab_id1)
+    ab_id1 <- if (preserve_current) isolate(input$abacost_map1) else NULL
+    if (is.null(ab_id1) || !nzchar(ab_id1) || !(ab_id1 %in% lc_ids)) {
+      ab_id1 <- isolate(v$matrix_map1_id)
+    }
+    if (is.null(ab_id1) || !nzchar(ab_id1) || !(ab_id1 %in% lc_ids)) {
+      ab_id1 <- isolate(input$analysis_map1)
+    }
+    if (is.null(ab_id1) || !nzchar(ab_id1) || !(ab_id1 %in% lc_ids)) {
+      ab_id1 <- if (length(lc_ids) > 0) lc_ids[1] else ""
+    }
+
+    # 2. Determine after-map (ab_id2)
+    avail <- lc_ids[lc_ids != ab_id1]
+    ab_id2 <- if (preserve_current) isolate(input$abacost_map2) else NULL
+    if (is.null(ab_id2) || !nzchar(ab_id2) || !(ab_id2 %in% avail)) {
+      ab_id2 <- isolate(v$matrix_map2_id)
+    }
+    if (is.null(ab_id2) || !nzchar(ab_id2) || !(ab_id2 %in% avail)) {
+      ab_id2 <- isolate(input$analysis_map2)
+    }
+    if (is.null(ab_id2) || !nzchar(ab_id2) || !(ab_id2 %in% avail)) {
+      ab_id2 <- if (length(avail) > 0) avail[length(avail)] else ""
+    }
+
+    # 3. Enforce year ordering: ab_id1 (Before) must have lower year than ab_id2 (After)
+    y_ab1 <- if (nzchar(ab_id1) && !is.null(landcover_records[[ab_id1]])) suppressWarnings(as.integer(landcover_records[[ab_id1]]$year)) else NA_integer_
+    y_ab2 <- if (nzchar(ab_id2) && !is.null(landcover_records[[ab_id2]])) suppressWarnings(as.integer(landcover_records[[ab_id2]]$year)) else NA_integer_
+    if (!is.na(y_ab1) && !is.na(y_ab2) && y_ab1 > y_ab2) {
+      tmp <- ab_id1; ab_id1 <- ab_id2; ab_id2 <- tmp
+      tmp_y <- y_ab1; y_ab1 <- y_ab2; y_ab2 <- tmp_y
+    }
+
+    # Choices: Before (map1) = only maps with year < ab_id2's year; After (map2) = only maps with year > ab_id1's year
+    ab_choices1 <- if (!is.na(y_ab2)) lc_choices[vapply(unname(lc_choices), function(id) {
+      r <- landcover_records[[id]]; !is.null(r) && r$year < y_ab2
+    }, logical(1))] else lc_choices[unname(lc_choices) != ab_id2]
+    ab_choices2 <- if (!is.na(y_ab1)) lc_choices[vapply(unname(lc_choices), function(id) {
+      r <- landcover_records[[id]]; !is.null(r) && r$year > y_ab1
+    }, logical(1))] else lc_choices[unname(lc_choices) != ab_id1]
+    if (length(ab_choices1) == 0) ab_choices1 <- lc_choices[unname(lc_choices) != ab_id2]
+    if (length(ab_choices2) == 0) ab_choices2 <- lc_choices[unname(lc_choices) != ab_id1]
+
+    updateSelectizeInput(session, "abacost_map1", choices = ab_choices1, selected = ab_id1)
+    updateSelectizeInput(session, "abacost_map2", choices = ab_choices2, selected = ab_id2)
+
+    # 3. Zone map choices
+    zone_records <- records[vapply(records, function(r) identical(r$type, "Zonation map"), logical(1))]
+    z_choices <- c("No zonation map" = "", zone_map_choices(zone_records))
+    cur_z <- isolate(input$abacost_zone_map)
+    sel_z <- if (!is.null(cur_z) && nzchar(cur_z) && cur_z %in% names(zone_records)) cur_z else ""
+    updateSelectizeInput(session, "abacost_zone_map", choices = z_choices, selected = sel_z)
+
+    # 3b. Flux emission sources choices for historical mode (filtered by selected zonation map)
+    ot_sources <- get_abacost_allowed_flux_sources(sel_z)
+    cur_abacost_flux <- isolate(input$abacost_flux_sources)
+    sel_abacost_flux <- if (!is.null(cur_abacost_flux)) {
+      cur_abacost_flux[cur_abacost_flux %in% ot_sources]
+    } else {
+      s_src <- isolate(selected_sources())
+      s_src <- s_src[s_src %in% ot_sources]
+      if (length(s_src) > 0) s_src else ot_sources
+    }
+    updateSelectizeInput(session, "abacost_flux_sources", choices = ot_sources, selected = sel_abacost_flux)
+    abacost_flux_initialized(TRUE)
+
+    # 4. Baseline projection configuration defaults
+    cur_b1 <- isolate(abacost_base_cfg$map1)
+    sel_b1 <- if (!is.null(cur_b1) && nzchar(cur_b1) && cur_b1 %in% lc_ids) cur_b1 else ab_id1
+    cur_b2 <- isolate(abacost_base_cfg$map2)
+    sel_b2 <- if (!is.null(cur_b2) && nzchar(cur_b2) && cur_b2 %in% lc_ids) cur_b2 else ab_id2
+
+    y_b1 <- if (nzchar(sel_b1) && !is.null(landcover_records[[sel_b1]])) suppressWarnings(as.integer(landcover_records[[sel_b1]]$year)) else NA_integer_
+    y_b2 <- if (nzchar(sel_b2) && !is.null(landcover_records[[sel_b2]])) suppressWarnings(as.integer(landcover_records[[sel_b2]]$year)) else NA_integer_
+    if (!is.na(y_b1) && !is.na(y_b2) && y_b1 > y_b2) {
+      tmp <- sel_b1; sel_b1 <- sel_b2; sel_b2 <- tmp
+    }
+
+    if (is.null(isolate(abacost_base_cfg$map1)) || !nzchar(isolate(abacost_base_cfg$map1)) || !(isolate(abacost_base_cfg$map1) %in% lc_ids)) {
+      abacost_base_cfg$map1 <- sel_b1
+    }
+    if (is.null(isolate(abacost_base_cfg$map2)) || !nzchar(isolate(abacost_base_cfg$map2)) || !(isolate(abacost_base_cfg$map2) %in% lc_ids)) {
+      abacost_base_cfg$map2 <- sel_b2
+    }
+  }
+
+  ## Automatically populate and sync abatement cost curve selectors on catalog changes, tab navigation, or mode toggle
+  observe({
+    if (isTRUE(v$is_restoring_project)) return()
+    v$map_catalog_version
+    v$other_emission_df
+    v$other_emission_display_df
+    v$other_emission_source
+    input$economic_subtabs
+    input$abacost_emission_mode
+    input$abacost_zone_map
+    update_abacost_selectors()
+  })
+
+  ## Dynamic filtering when user changes Before map (map1)
   observeEvent(input$abacost_map1, {
+    if (isTRUE(v$is_restoring_project)) return()
+    m1 <- input$abacost_map1
+    req(nzchar(m1))
+    records <- isolate(v$map_catalog)
+    landcover_records <- if (!is.null(records)) records[vapply(records, function(r) identical(r$type, "Land cover map"), logical(1))] else list()
+    if (length(landcover_records) == 0) return()
+    lc_choices <- map_choices_year(landcover_records)
+
+    y1 <- suppressWarnings(as.integer(landcover_records[[m1]]$year))
+    m2 <- isolate(input$abacost_map2)
+
+    choices2 <- if (!is.na(y1)) lc_choices[vapply(unname(lc_choices), function(id) {
+      r <- landcover_records[[id]]; !is.null(r) && r$year > y1
+    }, logical(1))] else lc_choices[unname(lc_choices) != m1]
+    if (length(choices2) == 0) choices2 <- lc_choices[unname(lc_choices) != m1]
+
+    sel2 <- if (nzchar(m2) && m2 %in% unname(choices2)) m2 else unname(choices2)[length(choices2)]
+    updateSelectizeInput(session, "abacost_map2", choices = choices2, selected = sel2)
+  }, ignoreInit = TRUE)
+
+  ## Dynamic filtering when user changes After map (map2)
+  observeEvent(input$abacost_map2, {
+    if (isTRUE(v$is_restoring_project)) return()
+    m2 <- input$abacost_map2
+    req(nzchar(m2))
+    records <- isolate(v$map_catalog)
+    landcover_records <- if (!is.null(records)) records[vapply(records, function(r) identical(r$type, "Land cover map"), logical(1))] else list()
+    if (length(landcover_records) == 0) return()
+    lc_choices <- map_choices_year(landcover_records)
+
+    y2 <- suppressWarnings(as.integer(landcover_records[[m2]]$year))
+    m1 <- isolate(input$abacost_map1)
+
+    choices1 <- if (!is.na(y2)) lc_choices[vapply(unname(lc_choices), function(id) {
+      r <- landcover_records[[id]]; !is.null(r) && r$year < y2
+    }, logical(1))] else lc_choices[unname(lc_choices) != m2]
+    if (length(choices1) == 0) choices1 <- lc_choices[unname(lc_choices) != m2]
+
+    sel1 <- if (nzchar(m1) && m1 %in% unname(choices1)) m1 else unname(choices1)[1]
+    updateSelectizeInput(session, "abacost_map1", choices = choices1, selected = sel1)
+  }, ignoreInit = TRUE)
+
+  ## Popup dialog for configuring projected baseline parameters
+  observeEvent(input$abacost_open_base_settings, {
+    records <- isolate(v$map_catalog)
+    landcover_records <- if (!is.null(records)) records[vapply(records, function(r) identical(r$type, "Land cover map"), logical(1))] else list()
+    zone_records <- if (!is.null(records)) records[vapply(records, function(r) identical(r$type, "Zonation map"), logical(1))] else list()
+
+    lc_choices <- map_choices_year(landcover_records)
+    z_choices  <- c("No zonation map" = "", zone_map_choices(zone_records))
+
+    cur_m1 <- abacost_base_cfg$map1
+    cur_m2 <- abacost_base_cfg$map2
+    cur_it <- abacost_base_cfg$iteration %||% 4L
+    cur_zm <- abacost_base_cfg$zone_map %||% ""
+    allowed_flux <- get_abacost_allowed_flux_sources(cur_zm)
+    cur_flux <- if (isTRUE(abacost_base_cfg$flux_initialized)) {
+      intersect(abacost_base_cfg$flux_sources %||% character(0), allowed_flux)
+    } else {
+      s_src <- intersect(isolate(selected_sources()), allowed_flux)
+      if (length(s_src) > 0) s_src else allowed_flux
+    }
+    has_any_flux <- isTRUE(abacost_has_flux())
+
+    showModal(modalDialog(
+      title = tagList(icon("sliders", class = "me-2 text-primary"), "Baseline Projection Settings"),
+      div(
+        class = "p-2",
+        tags$p(
+          class = "text-muted small mb-3",
+          "Set the historical base period, number of iterations, optional zonation map, and flux emission sources to use for projecting the baseline."
+        ),
+        div(
+          class = "mb-3",
+          tags$label("Base Historical Period", class = "form-label fw-bold small"),
+          div(
+            class = "d-flex align-items-center gap-2",
+            div(
+              style = "flex: 1;",
+              selectizeInput(
+                "abacost_modal_base_map1",
+                label = NULL,
+                choices = lc_choices,
+                selected = cur_m1,
+                width = "100%",
+                options = list(placeholder = "Before map")
+              )
+            ),
+            span(icon("arrow-right-long"), class = "text-muted px-1"),
+            div(
+              style = "flex: 1;",
+              selectizeInput(
+                "abacost_modal_base_map2",
+                label = NULL,
+                choices = lc_choices,
+                selected = cur_m2,
+                width = "100%",
+                options = list(placeholder = "After map")
+              )
+            )
+          )
+        ),
+        div(
+          class = "row g-3 mb-2",
+          div(
+            class = "col-6",
+            tags$label("Iterations", class = "form-label fw-bold small"),
+            numericInput(
+              "abacost_modal_iteration",
+              label = NULL,
+              value = cur_it,
+              min = 1L,
+              max = 50L,
+              step = 1L,
+              width = "100%"
+            ),
+            tags$div(class = "form-text small", "Number of projection periods (default: 4)")
+          ),
+          div(
+            class = "col-6",
+            tags$label("Zone Map", class = "form-label fw-bold small"),
+            selectizeInput(
+              "abacost_modal_zone_map",
+              label = NULL,
+              choices = z_choices,
+              selected = cur_zm,
+              width = "100%",
+              options = list(placeholder = "No zonation map")
+            ),
+            tags$div(class = "form-text small", "Optional zonation overlay")
+          )
+        ),
+        if (has_any_flux) {
+          div(
+            class = "mt-3",
+            tags$label("Flux Emission Sources", class = "form-label fw-bold small"),
+            selectizeInput(
+              "abacost_modal_flux_sources",
+              label = NULL,
+              choices = allowed_flux,
+              selected = cur_flux,
+              multiple = TRUE,
+              width = "100%",
+              options = list(
+                placeholder = if (length(allowed_flux) > 0) "No flux source selected" else "Select matching zone map to enable zoned flux",
+                plugins = list("remove_button")
+              )
+            ),
+            tags$div(class = "form-text small", "Zoned flux sources (e.g. Peat) require the matching Zone Map above.")
+          )
+        }
+      ),
+      footer = tagList(
+        modalButton("Cancel"),
+        actionButton(
+          "abacost_save_base_settings",
+          "Apply",
+          icon = icon("check"),
+          class = "btn-primary"
+        )
+      ),
+      size = "m",
+      easyClose = TRUE
+    ))
+  })
+
+  ## Filter modal map2 choices when modal map1 changes
+  observeEvent(input$abacost_modal_base_map1, {
+    sel1 <- input$abacost_modal_base_map1
+    if (is.null(sel1) || !nzchar(sel1)) return()
     records <- isolate(v$map_catalog)
     if (is.null(records)) return()
     landcover_records <- records[vapply(records, function(record) {
       identical(record$type, "Land cover map")
     }, logical(1))]
     lc_choices <- map_choices_year(landcover_records)
-    sel1 <- input$abacost_map1
-    sel2 <- isolate(input$abacost_map2)
-    choices2 <- lc_choices[unname(lc_choices) != sel1]
-    if (identical(sel1, sel2)) {
-      sel2 <- if (length(choices2) > 0) unname(choices2)[1] else ""
+    y1 <- suppressWarnings(as.integer(landcover_records[[sel1]]$year))
+    choices2 <- if (!is.na(y1)) lc_choices[vapply(unname(lc_choices), function(id) {
+      r <- landcover_records[[id]]; !is.null(r) && r$year > y1
+    }, logical(1))] else lc_choices[unname(lc_choices) != sel1]
+    if (length(choices2) == 0) choices2 <- lc_choices[unname(lc_choices) != sel1]
+    sel2 <- isolate(input$abacost_modal_base_map2)
+    if (!(sel2 %in% unname(choices2))) {
+      sel2 <- if (length(choices2) > 0) unname(choices2)[length(choices2)] else ""
     }
-    updateSelectizeInput(session, "abacost_map2", choices = choices2, selected = sel2)
+    updateSelectizeInput(session, "abacost_modal_base_map2", choices = choices2, selected = sel2)
   }, ignoreInit = TRUE)
 
-  clean_fs <- function(val) {
-    if (is.null(val) || length(val) == 0 || is.na(val) || !nzchar(as.character(val))) return(NULL)
-    val
+  ## Update modal flux source choices when modal zone map changes
+  observeEvent(input$abacost_modal_zone_map, {
+    zm <- input$abacost_modal_zone_map %||% ""
+    allowed_flux <- get_abacost_allowed_flux_sources(zm)
+    cur_sel <- isolate(input$abacost_modal_flux_sources)
+    sel_flux <- if (!is.null(cur_sel)) {
+      intersect(cur_sel, allowed_flux)
+    } else {
+      intersect(isolate(selected_sources()), allowed_flux)
+    }
+    updateSelectizeInput(session, "abacost_modal_flux_sources", choices = allowed_flux, selected = sel_flux)
+  }, ignoreInit = TRUE)
+
+  ## Save settings from modal
+  observeEvent(input$abacost_save_base_settings, {
+    m1 <- input$abacost_modal_base_map1
+    m2 <- input$abacost_modal_base_map2
+    n_it <- suppressWarnings(as.integer(input$abacost_modal_iteration %||% 4L))
+    if (is.na(n_it) || n_it < 1L) n_it <- 4L
+    zm <- input$abacost_modal_zone_map %||% ""
+    allowed_flux <- get_abacost_allowed_flux_sources(zm)
+
+    if (!is.null(m1) && nzchar(m1)) abacost_base_cfg$map1 <- m1
+    if (!is.null(m2) && nzchar(m2)) abacost_base_cfg$map2 <- m2
+    abacost_base_cfg$iteration <- n_it
+    abacost_base_cfg$zone_map  <- zm
+    if (isTRUE(abacost_has_flux())) {
+      abacost_base_cfg$flux_sources <- intersect(input$abacost_modal_flux_sources %||% character(0), allowed_flux)
+      abacost_base_cfg$flux_initialized <- TRUE
+    }
+
+    removeModal()
+  })
+
+  ## Helper to get active scenarios: checks scenario_catalog() first, then v$scenario_list
+  get_abacost_sc_list <- function() {
+    sc_cat <- if (exists("scenario_catalog", mode = "function")) scenario_catalog() else list()
+    if (length(sc_cat) > 0) sc_cat else (v$scenario_list %||% list())
   }
 
-  ## ── Independent land cover transition calculator for Abatement Cost Curve ──
-  abacost_lc_changes <- reactive({
+  ## ── Projected emission: populate abacost_scenario_sel from scenario_list / scenario_catalog ──
+  observe({
+    sc_list <- get_abacost_sc_list()
+    sc_choices <- if (!is.null(sc_list) && length(sc_list) > 0) {
+      setNames(
+        as.character(seq_along(sc_list)),
+        vapply(seq_along(sc_list), function(i) {
+          x <- sc_list[[i]]
+          x$label %||% paste("Scenario", x$id %||% i)
+        }, character(1))
+      )
+    } else {
+      character(0)
+    }
+    choices <- c("Baseline" = "baseline", sc_choices)
+    cur <- isolate(input$abacost_scenario_sel)
+    sel <- if (!is.null(cur) && nzchar(cur) && cur %in% unname(choices)) cur else "baseline"
+    updateSelectizeInput(session, "abacost_scenario_sel", choices = choices, selected = sel)
+  })
+
+  ## Helper to resolve a scenario's zonation settings and labels
+  get_scenario_zone_info <- function(sc_item) {
+    if (is.null(sc_item)) {
+      return(list(has_zones = FALSE, lookup = list(), display_title = "No zonation"))
+    }
+    sc_obj <- if (!is.null(sc_item$abacus_scenario$scenario)) sc_item$abacus_scenario$scenario else sc_item
+    sc_ab  <- sc_obj$abacus_data %||% sc_item$abacus_data %||% isolate(v$abacus_data)
+
+    zm_ids <- sc_obj$zone_maps %||% sc_obj$zone_map %||% sc_item$zone_maps %||% sc_item$zone_map %||% character(0)
+    zm_ids <- unlist(zm_ids, use.names = FALSE)
+    zm_ids <- zm_ids[nzchar(zm_ids)]
+
+    z_df <- if (!is.null(sc_ab) && !is.null(sc_ab$zone) && is.data.frame(sc_ab$zone)) sc_ab$zone else NULL
+    z_sf <- sc_obj$zone_sf %||% sc_item$zone_sf
+
+    has_zones <- FALSE
+    if (!is.null(z_df) && nrow(z_df) > 0) {
+      if (nrow(z_df) > 1 || any(z_df$zone_id != 0 & !is.na(z_df$zone_id))) {
+        has_zones <- TRUE
+      }
+    } else if (!is.null(z_sf) && nrow(z_sf) > 0) {
+      has_zones <- TRUE
+    } else if (length(zm_ids) > 0) {
+      has_zones <- TRUE
+    }
+
+    zlookup <- list()
+    if (!is.null(z_df) && nrow(z_df) > 0 && all(c("zone_id", "label") %in% names(z_df))) {
+      zlookup <- setNames(as.character(z_df$label), as.character(z_df$zone_id))
+    } else if (!is.null(z_sf) && nrow(z_sf) > 0 && all(c("zone_id", "label") %in% names(z_sf))) {
+      zlookup <- setNames(as.character(z_sf$label), as.character(z_sf$zone_id))
+    } else if (length(zm_ids) > 0) {
+      legends <- isolate(v$zone_legends)
+      for (zid in zm_ids) {
+        leg <- if (!is.null(legends)) legends[[zid]] else NULL
+        if (!is.null(leg) && all(c("zone_id", "label") %in% names(leg))) {
+          for (ri in seq_len(nrow(leg))) {
+            zlookup[[as.character(leg$zone_id[ri])]] <- as.character(leg$label[ri])
+          }
+        }
+      }
+    }
+
+    records <- isolate(v$map_catalog)
+    title_parts <- character(0)
+    if (length(zm_ids) > 0 && !is.null(records)) {
+      for (zid in zm_ids) {
+        if (!is.null(records[[zid]]) && !is.null(records[[zid]]$label)) {
+          title_parts <- c(title_parts, records[[zid]]$label)
+        }
+      }
+    }
+
+    display_title <- if (length(title_parts) > 0) {
+      paste(title_parts, collapse = " + ")
+    } else if (has_zones) {
+      "Zone"
+    } else {
+      "No zonation"
+    }
+
+    list(
+      has_zones     = has_zones,
+      lookup        = zlookup,
+      display_title = display_title
+    )
+  }
+
+  ## Helper to accurately compute all boundary years for a scenario (iter 0 through iter n_it)
+  get_sc_boundary_years <- function(sc_item) {
+    if (is.null(sc_item)) return(integer(0))
+    sc_obj <- if (!is.null(sc_item$abacus_scenario$scenario)) sc_item$abacus_scenario$scenario else sc_item
+    sc_ab  <- sc_obj$abacus_data %||% sc_item$abacus_data %||% isolate(v$abacus_data)
+    sc_ab  <- unwrap_abacus_project(sc_ab)
+
+    n_it <- suppressWarnings(as.integer(
+      sc_obj$n_iteration %||%
+      sc_item$n_iteration %||%
+      (if (!is.null(sc_ab$project$n_iteration)) sc_ab$project$n_iteration[[1]] else NULL) %||%
+      4L
+    ))
+    if (is.na(n_it) || n_it < 1L) n_it <- 4L
+
+    d1_raw <- if (!is.null(sc_ab) && !is.null(sc_ab$project)) sc_ab$project$date1 else
+      (sc_obj$map1_year %||% sc_item$map1_year %||% isolate(v$map1_year) %||% 2000L)
+    d2_raw <- if (!is.null(sc_ab) && !is.null(sc_ab$project)) sc_ab$project$date2 else
+      (sc_obj$map2_year %||% sc_item$map2_year %||% isolate(v$map2_year) %||% 2010L)
+
+    d1 <- as_iso_date(d1_raw, isolate(v$map1_year) %||% 2000L)
+    d2 <- as_iso_date(d2_raw, isolate(v$map2_year) %||% 2010L)
+
+    y1 <- as.integer(format(d1, "%Y"))
+    if (is.na(y1) || y1 < 1000L) y1 <- as.integer(isolate(v$map1_year) %||% 2000L)
+    if (is.na(y1) || y1 < 1000L) y1 <- 2000L
+
+    p_yr <- round(as.numeric(difftime(d2, d1, units = "days")) / 7 / 52.25)
+    if (is.na(p_yr) || p_yr <= 0) p_yr <- as.integer(isolate(v$period_year) %||% 10L)
+    if (is.na(p_yr) || p_yr <= 0) p_yr <- 10L
+
+    # Boundary years from iteration 0 start (y1) to final iteration end (y1 + (n_it + 1) * p_yr)
+    y1 + (0:(n_it + 1L)) * p_yr
+  }
+
+  ## ── Projected emission: all iterated boundary years for currently selected scenario or baseline ──
+  abacost_scenario_years <- reactive({
+    req(identical(input$abacost_emission_mode, "projected"))
+    sel_sc <- input$abacost_scenario_sel %||% "baseline"
+    if (identical(sel_sc, "baseline")) {
+      records <- isolate(v$map_catalog)
+      m1_id <- abacost_base_cfg$map1
+      m2_id <- abacost_base_cfg$map2
+      n_it  <- suppressWarnings(as.integer(abacost_base_cfg$iteration %||% 4L))
+      if (is.na(n_it) || n_it < 1L) n_it <- 4L
+
+      rec1 <- if (!is.null(records) && !is.null(m1_id)) records[[m1_id]] else NULL
+      rec2 <- if (!is.null(records) && !is.null(m2_id)) records[[m2_id]] else NULL
+
+      d1_raw <- rec1$date %||% rec1$year %||% isolate(v$map1_year) %||% 2000L
+      d2_raw <- rec2$date %||% rec2$year %||% isolate(v$map2_year) %||% 2010L
+
+      d1 <- as_iso_date(d1_raw, isolate(v$map1_year) %||% 2000L)
+      d2 <- as_iso_date(d2_raw, isolate(v$map2_year) %||% 2010L)
+
+      y1 <- as.integer(format(d1, "%Y"))
+      if (is.na(y1) || y1 < 1000L) y1 <- as.integer(isolate(v$map1_year) %||% 2000L)
+      if (is.na(y1) || y1 < 1000L) y1 <- 2000L
+
+      p_yr <- round(as.numeric(difftime(d2, d1, units = "days")) / 7 / 52.25)
+      if (is.na(p_yr) || p_yr <= 0) p_yr <- as.integer(isolate(v$period_year) %||% 10L)
+      if (is.na(p_yr) || p_yr <= 0) p_yr <- 10L
+
+      return(y1 + (0:(n_it + 1L)) * p_yr)
+    }
+
+    sc_list <- get_abacost_sc_list()
+    if (is.null(sc_list) || length(sc_list) == 0) return(integer(0))
+    sc_idx <- suppressWarnings(as.integer(sel_sc))
+    if (is.na(sc_idx) || sc_idx < 1 || sc_idx > length(sc_list)) sc_idx <- 1L
+    sc_item <- sc_list[[sc_idx]]
+    get_sc_boundary_years(sc_item)
+  })
+
+  ## ── Projected emission: populate abacost_proj_period from scenario/baseline settings ──
+  observe({
+    if (!identical(input$abacost_emission_mode, "projected")) return()
+    sc_years <- abacost_scenario_years()
+    if (length(sc_years) < 2) {
+      updateSelectizeInput(session, "abacost_proj_period", choices = character(0), selected = "")
+      return()
+    }
+
+    n_p <- length(sc_years) - 1L
+    periods <- 0:(n_p - 1L)
+    labels <- paste(sc_years[-length(sc_years)], sc_years[-1], sep = " - ")
+    labels[1] <- paste0(labels[1], " [baseline]")
+    choices <- setNames(as.character(periods), labels)
+
+    cur_p <- isolate(input$abacost_proj_period)
+    default_p <- if (n_p > 1L) "1" else "0"
+    selected_p <- if (!is.null(cur_p) && cur_p %in% as.character(periods)) cur_p else default_p
+
+    updateSelectizeInput(session, "abacost_proj_period", choices = choices, selected = selected_p)
+  })
+
+  ## Display badge indicating the scenario's zonation setting
+  output$abacost_scenario_zone_info <- renderUI({
+    req(input$abacost_emission_mode == "projected")
+    if (identical(input$abacost_scenario_sel, "baseline")) return(NULL)
+    sc_list <- get_abacost_sc_list()
+    if (is.null(sc_list) || length(sc_list) == 0) return(NULL)
+    sc_idx <- suppressWarnings(as.integer(input$abacost_scenario_sel))
+    if (is.na(sc_idx) || sc_idx < 1 || sc_idx > length(sc_list)) sc_idx <- 1L
+    sc_item <- sc_list[[sc_idx]]
+    z_info <- get_scenario_zone_info(sc_item)
+
+    tags$span(
+      class = "d-flex align-items-center gap-1 ms-2",
+      span("Zone:", class = "matrix-header-label"),
+      if (z_info$has_zones) {
+        tags$span(class = "badge bg-light text-dark border",
+                  style = "font-size: 0.82rem; font-weight: 500; padding: 4px 8px;",
+                  z_info$display_title)
+      } else {
+        tags$span(class = "badge bg-light text-secondary border",
+                  style = "font-size: 0.82rem; font-weight: 500; padding: 4px 8px;",
+                  "No zonation")
+      }
+    )
+  })
+
+  ## Helper to extract land cover transition matrix from catalog maps and optional zone map
+  compute_abacost_transition_matrix <- function(m1_id, m2_id, zone_map_id = NULL) {
     records <- v$map_catalog
-    if (is.null(records) || length(records) == 0) return(NULL)
+    if (is.null(records) || length(records) == 0) return(v$lc_changes_df)
 
     lc_ids <- names(records)[vapply(records, function(record) {
       identical(record$type, "Land cover map")
     }, logical(1))]
-
-    if (length(lc_ids) == 0) return(NULL)
-
-    m1_id <- input$abacost_map1
-    m2_id <- input$abacost_map2
+    if (length(lc_ids) == 0) return(v$lc_changes_df)
 
     if (is.null(m1_id) || !nzchar(m1_id) || !(m1_id %in% lc_ids)) {
       m1_id <- lc_ids[1]
@@ -5652,7 +7510,6 @@ observeEvent(v$map_catalog_version, {
       avail <- lc_ids[lc_ids != m1_id]
       m2_id <- if (length(avail) > 0) avail[length(avail)] else lc_ids[1]
     }
-
     if (m1_id == m2_id && length(lc_ids) > 1) {
       m2_id <- lc_ids[lc_ids != m1_id][1]
     }
@@ -5663,7 +7520,6 @@ observeEvent(v$map_catalog_version, {
       return(v$lc_changes_df)
     }
 
-    zone_map_id <- input$abacost_zone_map
     has_zone <- !is.null(zone_map_id) && nzchar(zone_map_id) && (zone_map_id %in% names(records))
     zone_rec <- if (has_zone) records[[zone_map_id]] else NULL
     zone_stars <- if (!is.null(zone_rec) && !is.null(zone_rec$stars)) zone_rec$stars else NULL
@@ -5675,7 +7531,11 @@ observeEvent(v$map_catalog_version, {
     m2_mem <- tryCatch(align_stars_to_reference(m2_mem, m1_mem), error = function(e) NULL)
     if (is.null(m2_mem)) return(v$lc_changes_df)
 
+    if (!isTRUE(length(m2_mem[[1]]) == length(m1_mem[[1]])))
+      return(v$lc_changes_df)
+
     cell_ha <- pixel_ha(m1_mem)
+    if (is.na(cell_ha) || cell_ha <= 0) cell_ha <- 1
     v1 <- as.vector(m1_mem[[1]])
     v2 <- as.vector(m2_mem[[1]])
     valid <- !is.na(v1) & !is.na(v2)
@@ -5684,7 +7544,7 @@ observeEvent(v$map_catalog_version, {
     if (!is.null(zone_stars)) {
       zz <- if (inherits(zone_stars, "stars_proxy")) tryCatch(stars::st_as_stars(zone_stars), error = function(e) NULL) else zone_stars
       if (!is.null(zz)) {
-        zz <- tryCatch(align_stars_to_reference(zz, m1_mem), error = function(e) NULL)
+        zz <- tryCatch(reproject_and_align(zz, m1_mem), error = function(e) NULL)
         if (!is.null(zz)) {
           vals <- zz[[1]]
           vals[is.na(vals)] <- all_id
@@ -5703,18 +7563,30 @@ observeEvent(v$map_catalog_version, {
     }
 
     m <- tryCatch({
-      if (length(layers) == 0) {
-        tab <- table(lc1_id = v1[valid], lc2_id = v2[valid])
-        as.data.frame(tab, responseName = "area", stringsAsFactors = FALSE)
-      } else {
+      args_list <- list(lc1_id = v1[valid], lc2_id = v2[valid])
+      if (length(layers) > 0) {
         zv <- as.vector(layers[[1]][[1]])[valid]
-        tab <- table(lc1_id = v1[valid], lc2_id = v2[valid], zone_id = zv)
-        res <- as.data.frame(tab, responseName = "area", stringsAsFactors = FALSE)
-        res$zone_id[which(res$zone_id == as.character(all_id))] <- NA
-        res
+        args_list$zone_id <- zv
       }
+      if (requireNamespace("data.table", quietly = TRUE)) {
+        dt <- data.table::as.data.table(args_list)
+        res <- dt[, .(area = .N), by = names(dt)]
+        res <- as.data.frame(res, stringsAsFactors = FALSE)
+      } else {
+        f <- interaction(args_list, drop = TRUE, lex.order = TRUE)
+        tab <- table(f)
+        tab <- tab[tab > 0]
+        keys <- strsplit(names(tab), ".", fixed = TRUE)
+        res <- as.data.frame(do.call(rbind, keys), stringsAsFactors = FALSE)
+        names(res) <- names(args_list)
+        res$area <- as.numeric(tab)
+      }
+      if ("zone_id" %in% colnames(res)) {
+        res$zone_id[which(res$zone_id == all_id | res$zone_id == as.character(all_id) | is.na(res$zone_id))] <- 0L
+      }
+      res
     }, error = function(e) {
-      warning("Memory limit in abacost_lc_changes table: ", conditionMessage(e))
+      warning("Memory limit in compute_abacost_transition_matrix: ", conditionMessage(e))
       NULL
     })
 
@@ -5722,19 +7594,299 @@ observeEvent(v$map_catalog_version, {
     if (exists("layers", inherits = FALSE)) rm(layers)
     invisible(gc(verbose = FALSE))
 
-    if (is.null(m)) return(NULL)
+    if (is.null(m)) return(v$lc_changes_df)
 
     m <- m[m$area > 0, , drop = FALSE]
-    if (nrow(m) == 0) return(NULL)
+    if (nrow(m) == 0) return(v$lc_changes_df)
 
     idcol <- setdiff(colnames(m), "area")
     m[idcol] <- lapply(m[idcol], function(x) as.numeric(as.character(x)))
     m$area <- m$area * cell_ha
+    attr(m, "n_iters") <- 1L
+    attr(m, "landscape_area") <- sum(m$area, na.rm = TRUE)
     m
+  }
+
+  ## ── Projected lc_changes: aggregate transitions across selected year range ──
+  abacost_proj_lc_changes <- reactive({
+    mode <- input$abacost_emission_mode %||% "historical"
+    if (!identical(mode, "projected")) return(NULL)
+
+    sel_sc <- input$abacost_scenario_sel %||% "baseline"
+
+    ## ── Baseline projection path (without ratio modification) ──
+    if (identical(sel_sc, "baseline")) {
+      m1_id       <- abacost_base_cfg$map1
+      m2_id       <- abacost_base_cfg$map2
+      zone_map_id <- abacost_base_cfg$zone_map %||% ""
+      n_it        <- suppressWarnings(as.integer(abacost_base_cfg$iteration %||% 4L))
+      if (is.na(n_it) || n_it < 1L) n_it <- 4L
+
+      base_m <- compute_abacost_transition_matrix(m1_id, m2_id, zone_map_id)
+      if (is.null(base_m) || !is.data.frame(base_m) || nrow(base_m) == 0) return(NULL)
+
+      records <- v$map_catalog
+      rec1 <- if (!is.null(records) && !is.null(m1_id)) records[[m1_id]] else NULL
+      rec2 <- if (!is.null(records) && !is.null(m2_id)) records[[m2_id]] else NULL
+
+      d1_raw <- rec1$date %||% rec1$year %||% isolate(v$map1_year) %||% 2000L
+      d2_raw <- rec2$date %||% rec2$year %||% isolate(v$map2_year) %||% 2010L
+
+      d1 <- as_iso_date(d1_raw, isolate(v$map1_year) %||% 2000L)
+      d2 <- as_iso_date(d2_raw, isolate(v$map2_year) %||% 2010L)
+
+      base_y1 <- as.integer(format(d1, "%Y"))
+      if (is.na(base_y1) || base_y1 < 1000L) base_y1 <- as.integer(isolate(v$map1_year) %||% 2000L)
+      if (is.na(base_y1) || base_y1 < 1000L) base_y1 <- 2000L
+
+      p_yr <- round(as.numeric(difftime(d2, d1, units = "days")) / 7 / 52.25)
+      if (is.na(p_yr) || p_yr <= 0) p_yr <- as.integer(isolate(v$period_year) %||% 10L)
+      if (is.na(p_yr) || p_yr <= 0) p_yr <- 10L
+
+      sc_years <- base_y1 + (0:(n_it + 1L)) * p_yr
+
+      has_zones <- !is.null(zone_map_id) && nzchar(zone_map_id) && !is.null(records) && (zone_map_id %in% names(records))
+      z_lookup <- list()
+      z_title <- "No zonation"
+      zone_src <- data.frame(zone_id = 0L, label = "All zones", description = "", stringsAsFactors = FALSE)
+
+      if (has_zones) {
+        z_rec <- records[[zone_map_id]]
+        z_title <- z_rec$label %||% "Zone"
+        legends <- isolate(v$zone_legends)
+        leg <- if (!is.null(legends)) legends[[zone_map_id]] else NULL
+        if (!is.null(leg) && all(c("zone_id", "label") %in% names(leg))) {
+          zone_src <- leg
+          for (ri in seq_len(nrow(leg))) {
+            z_lookup[[as.character(leg$zone_id[ri])]] <- as.character(leg$label[ri])
+          }
+        } else if (!is.null(v$zone_list_df) && nrow(v$zone_list_df) > 0) {
+          zone_src <- v$zone_list_df
+        }
+      }
+
+      allowed_base_flux <- get_abacost_allowed_flux_sources(zone_map_id)
+      base_flux_sel <- if (isTRUE(abacost_base_cfg$flux_initialized)) {
+        intersect(abacost_base_cfg$flux_sources %||% character(0), allowed_base_flux)
+      } else {
+        s_src <- intersect(selected_sources(), allowed_base_flux)
+        if (length(s_src) > 0) s_src else allowed_base_flux
+      }
+      ot_base <- v$other_emission_df
+      if (!is.null(ot_base) && is.data.frame(ot_base) && nrow(ot_base) > 0 && "source" %in% names(ot_base)) {
+        if (length(base_flux_sel) > 0) {
+          ot_base <- ot_base[trimws(as.character(ot_base$source)) %in% trimws(as.character(base_flux_sel)), , drop = FALSE]
+        } else {
+          ot_base <- NULL
+        }
+      }
+
+      base_ab <- tryCatch(
+        prepare_projection_abacus(
+          landcover             = v$lc_list_df,
+          landcover_change      = base_m,
+          zone                  = zone_src,
+          carbonstock           = v$cstock_list,
+          date1                 = d1,
+          date2                 = d2,
+          n_iteration           = n_it,
+          other_emission_factor = ot_base
+        ),
+        error = function(e) NULL
+      )
+      if (is.null(base_ab)) return(NULL)
+
+      em_obj <- tryCatch(
+        calculate_abacus_emission(base_ab, scenario_tpm = NULL, n_iteration = n_it),
+        error = function(e) NULL
+      )
+      if (is.null(em_obj)) return(NULL)
+
+      lc_e <- if (!is.null(em_obj$lc_emission)) em_obj$lc_emission else
+        if (!is.null(em_obj$emission$lc_emission)) em_obj$emission$lc_emission else NULL
+      if (is.null(lc_e) || !is.data.frame(lc_e) || nrow(lc_e) == 0) return(NULL)
+      if (!("iteration" %in% names(lc_e))) return(NULL)
+
+      sel_iter <- suppressWarnings(as.integer(input$abacost_proj_period))
+      avail_iters <- sort(unique(as.integer(lc_e$iteration)))
+      if (is.na(sel_iter) || !(sel_iter %in% avail_iters)) {
+        sel_iter <- if (1L %in% avail_iters) 1L else avail_iters[1]
+      }
+
+      df <- lc_e[lc_e$iteration == sel_iter, , drop = FALSE]
+      if (nrow(df) == 0) return(NULL)
+
+      area_col <- if ("trans_area" %in% names(df)) "trans_area" else
+        if ("area" %in% names(df)) "area" else NULL
+      if (is.null(area_col)) return(NULL)
+
+      has_zone_col <- "zone_id" %in% names(df)
+      out_cols <- list(
+        lc1_id = as.numeric(df$lc1_id),
+        lc2_id = as.numeric(df$lc2_id),
+        area   = as.numeric(df[[area_col]])
+      )
+      if (has_zone_col) {
+        zid_val <- suppressWarnings(as.integer(df$zone_id))
+        zid_val[is.na(zid_val)] <- 0L
+        out_cols$zone_id <- zid_val
+      }
+      out <- as.data.frame(out_cols, stringsAsFactors = FALSE)
+      out <- out[!is.na(out$lc1_id) & !is.na(out$lc2_id) & !is.na(out$area) & out$area > 0, ]
+      if (nrow(out) == 0) return(NULL)
+
+      agg_by <- intersect(c("lc1_id", "lc2_id", "zone_id"), names(out))
+      if (requireNamespace("data.table", quietly = TRUE)) {
+        dt <- data.table::as.data.table(out)
+        out <- as.data.frame(dt[, .(area = sum(area)), by = agg_by], stringsAsFactors = FALSE)
+      } else {
+        out <- stats::aggregate(out["area"], by = out[agg_by], FUN = sum)
+      }
+      if (nrow(out) == 0) return(NULL)
+
+      attr(out, "has_zone")       <- has_zones
+      attr(out, "zone_lookup")    <- z_lookup
+      attr(out, "zone_title")     <- z_title
+      attr(out, "n_iters")        <- 1L
+      attr(out, "landscape_area") <- sum(out$area)
+      attr(out, "selected_iter")  <- sel_iter
+      return(out)
+    }
+
+    ## ── User scenario projection path ──
+    sc_list <- get_abacost_sc_list()
+    if (is.null(sc_list) || length(sc_list) == 0) return(NULL)
+
+    sc_sel_str <- input$abacost_scenario_sel
+    sc_idx <- suppressWarnings(as.integer(sc_sel_str))
+    if (is.na(sc_idx) || sc_idx < 1 || sc_idx > length(sc_list)) sc_idx <- 1L
+    sc_item <- sc_list[[sc_idx]]
+
+    sc_years <- get_sc_boundary_years(sc_item)
+    if (length(sc_years) < 2) return(NULL)
+    base_y1 <- sc_years[1]
+    p_yr <- sc_years[2] - sc_years[1]
+    if (is.na(p_yr) || p_yr <= 0) p_yr <- 10L
+    n_it <- length(sc_years) - 2L
+    if (n_it < 1L) n_it <- 4L
+
+    sc_obj <- if (!is.null(sc_item$abacus_scenario$scenario)) sc_item$abacus_scenario$scenario else sc_item
+    sc_ab  <- sc_obj$abacus_data %||% sc_item$abacus_data %||% isolate(v$abacus_data)
+    sc_ab  <- unwrap_abacus_project(sc_ab)
+
+    ## Retrieve emission object from cache or compute on-demand
+    cur_sc_idx <- suppressWarnings(as.integer(if (exists("selected_scenario_index", mode = "function")) selected_scenario_index() else "1"))
+
+    em_obj <- NULL
+    if (!is.na(cur_sc_idx) && cur_sc_idx == sc_idx && exists("emission_data", mode = "function") && !is.null(emission_data())) {
+      em_obj <- emission_data()
+    }
+    if (is.null(em_obj) && !is.null(sc_item$emission)) {
+      em_obj <- sc_item$emission
+    }
+    if (is.null(em_obj) && !is.null(sc_item$abacus_scenario$emission)) {
+      em_obj <- sc_item$abacus_scenario$emission
+    }
+    if (is.null(em_obj) && !is.null(v$scenario_list) && sc_idx <= length(v$scenario_list) && !is.null(v$scenario_list[[sc_idx]]$abacus_scenario$emission)) {
+      em_obj <- v$scenario_list[[sc_idx]]$abacus_scenario$emission
+    }
+    if (is.null(em_obj) && !is.null(sc_ab)) {
+      sc_tpm <- sc_item$tpm %||%
+        sc_obj$tpm %||%
+        (if (!is.null(v$scenario_list) && sc_idx <= length(v$scenario_list)) v$scenario_list[[sc_idx]]$abacus_scenario$scenario$tpm else NULL)
+      if (!is.null(sc_tpm) && is.data.frame(sc_tpm) && nrow(sc_tpm) > 0) {
+        em_obj <- tryCatch(
+          calculate_abacus_emission(sc_ab, scenario_tpm = sc_tpm, n_iteration = n_it),
+          error = function(e) NULL
+        )
+      }
+      if (is.null(em_obj)) {
+        em_obj <- tryCatch(
+          calculate_abacus_emission(sc_ab, n_iteration = n_it),
+          error = function(e) NULL
+        )
+      }
+    }
+    if (is.null(em_obj)) return(NULL)
+
+    ## Extract lc_emission (all_transitions)
+    lc_e <- if (!is.null(em_obj$lc_emission)) em_obj$lc_emission else
+      if (!is.null(em_obj$emission$lc_emission)) em_obj$emission$lc_emission else NULL
+    if (is.null(lc_e) || !is.data.frame(lc_e) || nrow(lc_e) == 0) return(NULL)
+    if (!("iteration" %in% names(lc_e))) return(NULL)
+
+    ## Filter to chosen period iteration (fixed term pair)
+    sel_iter <- suppressWarnings(as.integer(input$abacost_proj_period))
+    avail_iters <- sort(unique(as.integer(lc_e$iteration)))
+    if (is.na(sel_iter) || !(sel_iter %in% avail_iters)) {
+      sel_iter <- if (1L %in% avail_iters) 1L else avail_iters[1]
+    }
+
+    df <- lc_e[lc_e$iteration == sel_iter, , drop = FALSE]
+    if (nrow(df) == 0) return(NULL)
+
+    ## Use trans_area as area (ha)
+    area_col <- if ("trans_area" %in% names(df)) "trans_area" else
+      if ("area" %in% names(df)) "area" else NULL
+    if (is.null(area_col)) return(NULL)
+
+    has_zone_col <- "zone_id" %in% names(df)
+    out_cols <- list(
+      lc1_id = as.numeric(df$lc1_id),
+      lc2_id = as.numeric(df$lc2_id),
+      area   = as.numeric(df[[area_col]])
+    )
+    if (has_zone_col) {
+      zid_val <- suppressWarnings(as.integer(df$zone_id))
+      zid_val[is.na(zid_val)] <- 0L
+      out_cols$zone_id <- zid_val
+    }
+    out <- as.data.frame(out_cols, stringsAsFactors = FALSE)
+    out <- out[!is.na(out$lc1_id) & !is.na(out$lc2_id) & !is.na(out$area) & out$area > 0, ]
+    if (nrow(out) == 0) return(NULL)
+
+    ## Aggregate across iterations
+    agg_by <- intersect(c("lc1_id", "lc2_id", "zone_id"), names(out))
+    if (requireNamespace("data.table", quietly = TRUE)) {
+      dt <- data.table::as.data.table(out)
+      out <- as.data.frame(dt[, .(area = sum(area)), by = agg_by], stringsAsFactors = FALSE)
+    } else {
+      out <- stats::aggregate(out["area"], by = out[agg_by], FUN = sum)
+    }
+    if (nrow(out) == 0) return(NULL)
+
+    ## Attach scenario zone information
+    z_info <- get_scenario_zone_info(sc_item)
+    attr(out, "has_zone")       <- z_info$has_zones
+    attr(out, "zone_lookup")    <- z_info$lookup
+    attr(out, "zone_title")     <- z_info$display_title
+    attr(out, "n_iters")        <- 1L
+    attr(out, "landscape_area") <- sum(out$area)
+    attr(out, "selected_iter")  <- sel_iter
+    out
+  })
+
+  clean_fs <- function(val) {
+    if (is.null(val) || length(val) == 0 || is.na(val) || !nzchar(as.character(val))) return(NULL)
+    val
+  }
+
+  ## ── Independent land cover transition calculator for Abatement Cost Curve ──
+  ## Dispatches to projected or historical path depending on abacost_emission_mode.
+  abacost_lc_changes <- reactive({
+    mode <- input$abacost_emission_mode %||% "historical"
+
+    if (identical(mode, "projected")) {
+      return(abacost_proj_lc_changes())
+    }
+
+    ## ── Historical path ──
+    compute_abacost_transition_matrix(input$abacost_map1, input$abacost_map2, input$abacost_zone_map)
   })
 
   ## ── Abatement cost data: ALWAYS use active land covers and NPV (never demo/saved data) ──
   abacost_calculated_data <- reactive({
+    mode <- input$abacost_emission_mode %||% "historical"
     lc_df <- v$lc_list_df
     empty_df <- data.frame(
       label  = character(0),
@@ -5749,8 +7901,21 @@ observeEvent(v$map_catalog_version, {
     }
 
     lc_ch   <- abacost_lc_changes()
-    c_df    <- if (!is.null(v$cstock_list) && nrow(v$cstock_list) > 0) v$cstock_list else data.frame(lc_id = lc_df$lc_id, c = 0)
-    npv_df  <- if (!is.null(v$npv_list) && nrow(v$npv_list) > 0) v$npv_list else data.frame(lc_id = lc_df$lc_id, npv = 0)
+    c_df    <- if (!is.null(v$cstock_list) && nrow(v$cstock_list) > 0) {
+      v$cstock_list
+    } else if (!is.null(v$abacus_data) && !is.null(v$abacus_data$carbonstock) && nrow(v$abacus_data$carbonstock) > 0) {
+      v$abacus_data$carbonstock
+    } else {
+      data.frame(lc_id = lc_df$lc_id, c = 0)
+    }
+
+    npv_df  <- if (!is.null(v$npv_list) && nrow(v$npv_list) > 0) {
+      v$npv_list
+    } else if (!is.null(v$abacus_data) && !is.null(v$abacus_data$profitability) && nrow(v$abacus_data$profitability) > 0) {
+      v$abacus_data$profitability
+    } else {
+      data.frame(lc_id = lc_df$lc_id, npv = 0)
+    }
 
     lc_names <- setNames(as.character(lc_df$label), as.character(lc_df$lc_id))
     get_lc_name <- function(id) {
@@ -5769,6 +7934,14 @@ observeEvent(v$map_catalog_version, {
     }
 
     df <- lc_ch
+
+    ## If using saved/baseline transition data, filter to baseline scenario and iteration
+    if ("scenario_id" %in% colnames(df)) {
+      df <- df[df$scenario_id == 0, , drop = FALSE]
+    }
+    if ("iteration_id" %in% colnames(df)) {
+      df <- df[df$iteration_id == 0, , drop = FALSE]
+    }
 
     ## Drop same-class transitions and zero-area rows
     df <- df[!is.na(df$lc1_id) & !is.na(df$lc2_id) &
@@ -5802,19 +7975,223 @@ observeEvent(v$map_catalog_version, {
       df[[col]] <- ifelse(is.na(df[[col]]), 0, df[[col]])
     }
 
-    ## Compute emission factor and cost
-    df$delta_c   <- df$c1 - df$c2
-    df$ef        <- df$delta_c * (44 / 12)        # tCO2e / ha
-    df$x         <- df$area * df$ef               # total Mg CO2e
-    df$delta_npv <- df$npv2 - df$npv1             # $/ha
-    df$y         <- ifelse(abs(df$ef) > 0, df$delta_npv / df$ef, 0)
+    ## Merge / Lookup conversion cost-benefit
+    conv_mat <- v$conversion_cost_matrix
+    if (!is.null(conv_mat) && is.matrix(conv_mat) && nrow(conv_mat) > 0) {
+      r_ids <- as.character(df$lc1_id)
+      c_ids <- as.character(df$lc2_id)
+      valid_rc <- r_ids %in% rownames(conv_mat) & c_ids %in% colnames(conv_mat)
+      conv_vals <- numeric(nrow(df))
+      if (any(valid_rc)) {
+        conv_vals[valid_rc] <- conv_mat[cbind(r_ids[valid_rc], c_ids[valid_rc])]
+      }
+      conv_vals[is.na(conv_vals)] <- 0
+      df$conv_cb <- conv_vals
+    } else {
+      df$conv_cb <- 0
+    }
+
+    ## Compute emission factor and opportunity cost
+    df$delta_c    <- df$c1 - df$c2
+    df$ef_carbon  <- df$delta_c * (44 / 12)        # tCO2e / ha from carbon stock change
+
+    ## ── Add GHG Flux Emission Factor ──
+    # Resolve period length in years (p_yr)
+    p_yr <- 1
+    if (identical(mode, "projected")) {
+      sel_sc <- input$abacost_scenario_sel %||% "baseline"
+      if (identical(sel_sc, "baseline")) {
+        m1_id <- abacost_base_cfg$map1
+        m2_id <- abacost_base_cfg$map2
+        rec1 <- if (!is.null(v$map_catalog) && !is.null(m1_id)) v$map_catalog[[m1_id]] else NULL
+        rec2 <- if (!is.null(v$map_catalog) && !is.null(m2_id)) v$map_catalog[[m2_id]] else NULL
+        d1 <- as_iso_date(rec1$date %||% rec1$year %||% isolate(v$map1_year) %||% 2000L)
+        d2 <- as_iso_date(rec2$date %||% rec2$year %||% isolate(v$map2_year) %||% 2010L)
+        p_yr <- round(as.numeric(difftime(d2, d1, units = "days")) / 7 / 52.25)
+      } else {
+        sc_i <- suppressWarnings(as.integer(sel_sc))
+        sc_obj <- if (!is.na(sc_i)) get_scenario_by_index(sc_i) else NULL
+        sc_ab <- sc_obj$abacus_data %||% v$abacus_data
+        d1 <- as_iso_date(if (!is.null(sc_ab) && !is.null(sc_ab$project)) sc_ab$project$date1 else (sc_obj$map1_year %||% v$map1_year %||% 2000L))
+        d2 <- as_iso_date(if (!is.null(sc_ab) && !is.null(sc_ab$project)) sc_ab$project$date2 else (sc_obj$map2_year %||% v$map2_year %||% 2010L))
+        p_yr <- round(as.numeric(difftime(d2, d1, units = "days")) / 7 / 52.25)
+      }
+    } else {
+      # Historical mode
+      m1_id <- input$abacost_map1
+      m2_id <- input$abacost_map2
+      rec1 <- if (!is.null(v$map_catalog) && !is.null(m1_id)) v$map_catalog[[m1_id]] else NULL
+      rec2 <- if (!is.null(v$map_catalog) && !is.null(m2_id)) v$map_catalog[[m2_id]] else NULL
+      d1 <- as_iso_date(rec1$date %||% rec1$year %||% v$map1_year %||% 2000L)
+      d2 <- as_iso_date(rec2$date %||% rec2$year %||% v$map2_year %||% 2010L)
+      p_yr <- round(as.numeric(difftime(d2, d1, units = "days")) / 7 / 52.25)
+    }
+    if (is.na(p_yr) || p_yr <= 0) p_yr <- as.numeric(v$period_year %||% 10L)
+    if (is.na(p_yr) || p_yr <= 0) p_yr <- 10L
+
+    # Resolve active flux factors (annual tCO2e/ha/yr)
+    ot_df <- if (!is.null(v$other_emission_df) && is.data.frame(v$other_emission_df) && nrow(v$other_emission_df) > 0) {
+      v$other_emission_df
+    } else if (!is.null(v$abacus_data) && !is.null(v$abacus_data$other_emission_factor) &&
+               is.data.frame(v$abacus_data$other_emission_factor) && nrow(v$abacus_data$other_emission_factor) > 0) {
+      v$abacus_data$other_emission_factor
+    } else {
+      NULL
+    }
+    if (!is.null(ot_df) && is.data.frame(ot_df) && nrow(ot_df) > 0) {
+      # Filter to selected sources if scenario or user selection applies
+      sel_sources <- if (identical(mode, "projected")) {
+        sel_sc <- input$abacost_scenario_sel %||% "baseline"
+        if (identical(sel_sc, "baseline")) {
+          allowed_base_flux <- get_abacost_allowed_flux_sources(abacost_base_cfg$zone_map %||% "")
+          if (isTRUE(abacost_base_cfg$flux_initialized)) {
+            intersect(abacost_base_cfg$flux_sources %||% character(0), allowed_base_flux)
+          } else {
+            s_src <- intersect(selected_sources(), allowed_base_flux)
+            if (length(s_src) > 0) s_src else allowed_base_flux
+          }
+        } else {
+          sc_i <- suppressWarnings(as.integer(sel_sc))
+          sc_obj <- if (!is.na(sc_i)) get_scenario_by_index(sc_i) else NULL
+          sc_obj$flux_sources %||% selected_sources()
+        }
+      } else if (identical(mode, "historical")) {
+        # In historical mode, respect user selection in abacost_flux_sources once initialized,
+        # and restrict to sources allowed by the currently selected zonation map
+        allowed_src <- get_abacost_allowed_flux_sources(input$abacost_zone_map %||% "")
+        raw_sel <- if (isTRUE(abacost_flux_initialized())) {
+          input$abacost_flux_sources %||% character(0)
+        } else {
+          selected_sources()
+        }
+        intersect(raw_sel, allowed_src)
+      } else {
+        selected_sources()
+      }
+      if (!is.null(sel_sources) && length(sel_sources) > 0 && "source" %in% names(ot_df)) {
+        ot_df_active <- ot_df[trimws(as.character(ot_df$source)) %in% trimws(as.character(sel_sources)), , drop = FALSE]
+      } else if (!is.null(sel_sources) && length(sel_sources) == 0) {
+        # User explicitly unselected all flux sources -> do not include flux emissions
+        ot_df_active <- NULL
+      } else {
+        ot_df_active <- ot_df
+      }
+    } else {
+      ot_df_active <- NULL
+    }
+
+    # Aggregate flux emission factor by zone_id and lc_id across active sources
+    if (!is.null(ot_df_active) && nrow(ot_df_active) > 0) {
+      ot_df_active$zone_id <- suppressWarnings(as.numeric(as.character(ot_df_active$zone_id)))
+      ot_df_active$zone_id[is.na(ot_df_active$zone_id)] <- 0
+      ot_df_active$lc_id   <- suppressWarnings(as.numeric(as.character(ot_df_active$lc_id)))
+      ot_df_active$efactor <- suppressWarnings(as.numeric(as.character(ot_df_active$efactor)))
+      ot_df_active <- ot_df_active[!is.na(ot_df_active$lc_id) & !is.na(ot_df_active$efactor), , drop = FALSE]
+    }
+    if (!is.null(ot_df_active) && nrow(ot_df_active) > 0) {
+      ot_agg <- stats::aggregate(efactor ~ zone_id + lc_id, data = ot_df_active, FUN = sum)
+      global_zids <- c(0, all_id)
+      ot_global_raw <- ot_agg[ot_agg$zone_id %in% global_zids, , drop = FALSE]
+      ot_global <- if (nrow(ot_global_raw) > 0) {
+        stats::aggregate(efactor ~ lc_id, data = ot_global_raw, FUN = sum)
+      } else {
+        data.frame(lc_id = numeric(0), efactor = numeric(0))
+      }
+      ot_zoned <- ot_agg[!(ot_agg$zone_id %in% global_zids), , drop = FALSE]
+
+      # Landscape-level fallback per lc_id when no global (zone_id == 0) entry exists
+      # (e.g. when validate_other_df expanded "All zones" into v$zone_list_df$zone_id,
+      # or when Historical mode has "No zonation map" selected).
+      ot_lc_mean <- if (nrow(ot_zoned) > 0) {
+        known_zids <- if (!is.null(v$zone_list_df) && nrow(v$zone_list_df) > 0) {
+          setdiff(unique(c(suppressWarnings(as.numeric(v$zone_list_df$zone_id)), ot_zoned$zone_id)), c(global_zids, NA_real_))
+        } else {
+          unique(ot_zoned$zone_id)
+        }
+        n_zones <- max(1L, length(known_zids))
+        lc_sums <- stats::aggregate(efactor ~ lc_id, data = ot_zoned, FUN = sum)
+        lc_sums$efactor <- lc_sums$efactor / n_zones
+        lc_sums
+      } else {
+        data.frame(lc_id = numeric(0), efactor = numeric(0))
+      }
+
+      get_flux_ef <- function(zids, lcids) {
+        ef <- rep(NA_real_, length(lcids))
+        # 1. Exact (zone_id, lc_id) match for non-zero zones
+        if (nrow(ot_zoned) > 0 && any(!(zids %in% global_zids))) {
+          k_target <- paste(zids, lcids, sep = "_")
+          k_ref <- paste(ot_zoned$zone_id, ot_zoned$lc_id, sep = "_")
+          m <- match(k_target, k_ref)
+          ef <- ot_zoned$efactor[m]
+        }
+        # 2. Fall back to global (zone_id == 0 or all_id) entries
+        na_idx <- which(is.na(ef))
+        if (length(na_idx) > 0 && nrow(ot_global) > 0) {
+          m0 <- match(lcids[na_idx], ot_global$lc_id)
+          ef[na_idx] <- ot_global$efactor[m0]
+        }
+        # 3. Fall back to landscape-level zone average ONLY when querying global (no zonation)
+        na_idx <- which(is.na(ef) & (zids %in% global_zids))
+        if (length(na_idx) > 0 && nrow(ot_lc_mean) > 0) {
+          m_mean <- match(lcids[na_idx], ot_lc_mean$lc_id)
+          ef[na_idx] <- ot_lc_mean$efactor[m_mean]
+        }
+        ef[is.na(ef)] <- 0
+        ef * p_yr
+      }
+
+      df_zone_id <- if ("zone_id" %in% names(df)) suppressWarnings(as.numeric(as.character(df$zone_id))) else rep(0, nrow(df))
+      df_zone_id[is.na(df_zone_id)] <- 0
+      f_ef1 <- get_flux_ef(df_zone_id, df$lc1_id)
+      f_ef2 <- get_flux_ef(df_zone_id, df$lc2_id)
+      # When land cover changes, the flux factor over the period is the average of the two land covers
+      df$ef_flux <- (f_ef1 + f_ef2) / 2
+    } else {
+      df$ef_flux <- 0
+    }
+
+    # Total combined emission factor (tCO2e / ha) and total emission (x, Mg/t CO2e)
+    df$ef         <- df$ef_carbon + df$ef_flux
+    df$x_carbon   <- df$area * df$ef_carbon
+    df$x_flux     <- df$area * df$ef_flux
+    df$x          <- df$area * df$ef               # total Mg CO2e
+    df$npv_margin <- df$npv2 - df$npv1             # $/ha (NPV margin)
+    df$delta_npv  <- df$npv_margin + df$conv_cb    # Total opportunity cost ($/ha)
+    df$y          <- ifelse(abs(df$ef) > 0, df$delta_npv / df$ef, 0)
+
+    c_gross <- sum(df$x_carbon[df$x_carbon > 0], na.rm = TRUE)
+    c_seq   <- abs(sum(df$x_carbon[df$x_carbon < 0], na.rm = TRUE))
+    c_net   <- c_gross - c_seq
+    f_gross <- sum(df$x_flux[df$x_flux > 0], na.rm = TRUE)
+    f_seq   <- abs(sum(df$x_flux[df$x_flux < 0], na.rm = TRUE))
+    f_net   <- f_gross - f_seq
+    active_flux_labels <- if (!is.null(ot_df_active) && nrow(ot_df_active) > 0 && "source" %in% names(ot_df_active)) {
+      unique(trimws(as.character(ot_df_active$source)))
+    } else character(0)
+    em_partition <- list(
+      c_gross = c_gross,
+      c_seq   = c_seq,
+      c_net   = c_net,
+      f_gross = f_gross,
+      f_seq   = f_seq,
+      f_net   = f_net,
+      total_gross = c_gross + f_gross,
+      total_seq   = c_seq + f_seq,
+      total_net   = c_net + f_net,
+      flux_sources = active_flux_labels
+    )
 
     ## If all carbon stocks are zero (or delta_c is 0 everywhere),
-    ## use transition area as x so bars are drawn with active transitions and cost y = 0
+    ## fall back to area-based x and NPV difference as y ($/ha) so the
+    ## chart still responds to NPV edits.  Store a flag for the UI hint.
     if (all(df$x == 0, na.rm = TRUE)) {
       df$x <- df$area
+      df$y <- df$delta_npv          # $/ha — meaningful even without C-stock data
+      v$abacost_npv_only_mode <- TRUE
     } else {
       df <- df[!is.na(df$x) & df$x != 0, ]
+      v$abacost_npv_only_mode <- FALSE
     }
 
     if (nrow(df) == 0) {
@@ -5830,38 +8207,53 @@ observeEvent(v$map_catalog_version, {
     df$y[is.na(df$y)] <- 0
 
     ## Build zone legend labels
-    sel_zone_map <- input$abacost_zone_map
-    legend_col <- if (!is.null(sel_zone_map) && nzchar(sel_zone_map)) {
-      zc <- if ("zone_id" %in% colnames(df)) {
-        "zone_id"
-      } else if (paste0("zone_", sel_zone_map) %in% colnames(df)) {
-        paste0("zone_", sel_zone_map)
-      } else {
-        grep("^zone_", colnames(df), value = TRUE)[1]
-      }
-
-      if (!is.null(zc) && !is.na(zc) && zc %in% colnames(df)) {
-        zvals <- as.character(df[[zc]])
-        zleg <- v$zone_legends[[sel_zone_map]]
-        zlookup <- if (!is.null(zleg) && all(c("zone_id", "label") %in% colnames(zleg))) {
-          setNames(as.character(zleg$label), as.character(zleg$zone_id))
-        } else {
-          character(0)
-        }
+    is_proj <- identical(input$abacost_emission_mode, "projected")
+    legend_col <- if (is_proj) {
+      if (isTRUE(attr(lc_ch, "has_zone")) && "zone_id" %in% colnames(df)) {
+        zlookup <- attr(lc_ch, "zone_lookup") %||% list()
+        zvals <- as.character(df$zone_id)
         vapply(zvals, function(z) {
           if (!is.na(z) && nzchar(z) && z %in% names(zlookup)) zlookup[[z]]
-          else if (!is.na(z) && nzchar(z)) paste0("Zone ", z)
-          else "No zone"
+          else if (!is.na(z) && nzchar(z) && z != "0") paste0("Zone ", z)
+          else "All zones"
         }, character(1))
       } else {
         rep("All zones", nrow(df))
       }
     } else {
-      rep("All zones", nrow(df))
+      sel_zone_map <- input$abacost_zone_map
+      if (!is.null(sel_zone_map) && nzchar(sel_zone_map)) {
+        zc <- if ("zone_id" %in% colnames(df)) {
+          "zone_id"
+        } else if (paste0("zone_", sel_zone_map) %in% colnames(df)) {
+          paste0("zone_", sel_zone_map)
+        } else {
+          grep("^zone_", colnames(df), value = TRUE)[1]
+        }
+
+        if (!is.null(zc) && !is.na(zc) && zc %in% colnames(df)) {
+          zvals <- as.character(df[[zc]])
+          zleg <- v$zone_legends[[sel_zone_map]]
+          zlookup <- if (!is.null(zleg) && all(c("zone_id", "label") %in% colnames(zleg))) {
+            setNames(as.character(zleg$label), as.character(zleg$zone_id))
+          } else {
+            character(0)
+          }
+          vapply(zvals, function(z) {
+            if (!is.na(z) && nzchar(z) && z %in% names(zlookup)) zlookup[[z]]
+            else if (!is.na(z) && nzchar(z)) paste0("Zone ", z)
+            else "No zone"
+          }, character(1))
+        } else {
+          rep("All zones", nrow(df))
+        }
+      } else {
+        rep("All zones", nrow(df))
+      }
     }
 
     ## Final output data frame expected by abacost_curve()
-    data.frame(
+    out_df <- data.frame(
       label  = mapply(function(a, b) paste(get_lc_name(a), "->", get_lc_name(b)),
                       df$lc1_id, df$lc2_id,
                       SIMPLIFY = TRUE, USE.NAMES = FALSE),
@@ -5869,6 +8261,162 @@ observeEvent(v$map_catalog_version, {
       x      = df$x,
       y      = df$y,
       stringsAsFactors = FALSE
+    )
+    attr(out_df, "emission_partition") <- em_partition
+    out_df
+  })
+
+  ## ── Abatement cost summary info panel ──
+  output$abacost_summary_panel <- renderUI({
+    mode    <- input$abacost_emission_mode %||% "historical"
+    lc_ch   <- abacost_lc_changes()
+    calc_df <- abacost_calculated_data()
+
+    ## Helpers
+    fmt_co2 <- function(val_tco2e) {
+      if (is.null(val_tco2e) || is.na(val_tco2e)) return("—")
+      kt <- val_tco2e / 1000
+      if (abs(kt) >= 1000) {
+        sprintf("%.2f Mt CO\u2082e", kt / 1000)
+      } else {
+        sprintf("%.2f kt CO\u2082e", kt)
+      }
+    }
+    fmt_num <- function(x, digits = 1) {
+      if (is.null(x) || is.na(x)) return("—")
+      format(round(as.numeric(x), digits), big.mark = ",", scientific = FALSE)
+    }
+
+    ## Derive gross/seq/net from emission_partition (keeps carbon sequestration separate from positive flux)
+    part        <- attr(calc_df, "emission_partition")
+    gross_tco2  <- 0
+    seq_tco2    <- 0
+    c_net_tco2  <- 0
+    f_net_tco2  <- 0
+    has_flux_part <- FALSE
+    flux_label  <- "Peat / Flux"
+
+    if (!is.null(part)) {
+      gross_tco2 <- part$total_gross %||% 0
+      seq_tco2   <- part$total_seq %||% 0
+      c_net_tco2 <- part$c_net %||% 0
+      f_net_tco2 <- part$f_net %||% 0
+      has_flux_part <- isTRUE((part$f_gross %||% 0) > 0 || (part$f_seq %||% 0) > 0)
+      if (!is.null(part$flux_sources) && length(part$flux_sources) > 0) {
+        flux_label <- paste(part$flux_sources, collapse = ", ")
+      }
+    } else if (!is.null(calc_df) && is.data.frame(calc_df) && nrow(calc_df) > 0 && "x" %in% names(calc_df)) {
+      xvals        <- as.numeric(calc_df$x)
+      xvals[is.na(xvals)] <- 0
+      gross_tco2   <- sum(xvals[xvals > 0], na.rm = TRUE)
+      seq_tco2     <- abs(sum(xvals[xvals < 0], na.rm = TRUE))
+      c_net_tco2   <- gross_tco2 - seq_tco2
+    }
+
+    ## Base map total area: prioritize the original base map area so it is 100% stable
+    base_m1_id <- if (identical(mode, "projected")) {
+      sel_sc <- input$abacost_scenario_sel %||% "baseline"
+      if (identical(sel_sc, "baseline")) abacost_base_cfg$map1 else isolate(v$matrix_map1_id %||% v$map1)
+    } else {
+      input$abacost_map1
+    }
+
+    base_map_rec <- if (!is.null(base_m1_id) && nzchar(base_m1_id) && !is.null(v$map_catalog)) {
+      v$map_catalog[[base_m1_id]]
+    } else NULL
+
+    tot_landscape_ha <- NA_real_
+    if (!is.null(base_map_rec) && !is.null(base_map_rec$freq_df) && nrow(base_map_rec$freq_df) > 0) {
+      c_ha <- pixel_ha(base_map_rec$stars)
+      if (is.na(c_ha) || c_ha <= 0) c_ha <- 1
+      tot_landscape_ha <- sum(as.numeric(base_map_rec$freq_df$area), na.rm = TRUE) * c_ha
+    }
+
+    if (is.na(tot_landscape_ha) || tot_landscape_ha <= 0) {
+      tot_landscape_ha <- attr(lc_ch, "landscape_area")
+    }
+
+    if (is.null(tot_landscape_ha) || is.na(tot_landscape_ha) || tot_landscape_ha <= 0) {
+      if (!is.null(lc_ch) && is.data.frame(lc_ch) && nrow(lc_ch) > 0 && "area" %in% names(lc_ch)) {
+        n_it_count <- attr(lc_ch, "n_iters") %||% 1L
+        if (is.na(n_it_count) || n_it_count < 1L) n_it_count <- 1L
+        tot_landscape_ha <- sum(as.numeric(lc_ch$area), na.rm = TRUE) / n_it_count
+      } else if (!is.null(v$lc_changes_df) && nrow(v$lc_changes_df) > 0 && "area" %in% names(v$lc_changes_df)) {
+        tot_landscape_ha <- sum(as.numeric(v$lc_changes_df$area), na.rm = TRUE)
+      } else {
+        tot_landscape_ha <- 0
+      }
+    }
+
+    net_tco2 <- gross_tco2 - seq_tco2
+
+    has_data <- gross_tco2 > 0 || seq_tco2 > 0 || (!is.null(calc_df) && nrow(calc_df) > 0)
+
+    tags$div(
+      class = "abacost-summary-panel px-2 py-1",
+      style = "font-size: 0.82rem; color: #212529; width: 100%;",
+
+      ## ── Emission numbers ──
+      if (has_data) {
+        tags$div(
+          ## Gross emission
+          tags$div(
+            class = "d-flex justify-content-between align-items-center border-bottom py-1",
+            tags$span(style = "color: #495057; font-size: 0.8rem;", icon("fire", class = "me-1", style = "color: #b02a37;"), "Gross emission"),
+            tags$span(style = "font-weight: 600; font-size: 0.8rem; color: #b02a37;", fmt_co2(gross_tco2))
+          ),
+          ## Sequestration
+          tags$div(
+            class = "d-flex justify-content-between align-items-center border-bottom py-1",
+            tags$span(style = "color: #495057; font-size: 0.8rem;", icon("leaf", class = "me-1", style = "color: #146c43;"), "Sequestration"),
+            tags$span(style = "font-weight: 600; font-size: 0.8rem; color: #146c43;", fmt_co2(seq_tco2))
+          ),
+          ## Net
+          tags$div(
+            class = paste0("d-flex justify-content-between align-items-center py-1", if (has_flux_part) " border-bottom" else ""),
+            tags$span(style = "color: #495057; font-size: 0.8rem;", icon("scale-balanced", class = "me-1", style = "color: #495057;"), "Net emission"),
+            tags$span(
+              style = paste0("font-weight: 600; font-size: 0.8rem; color: ", if (net_tco2 >= 0) "#b02a37;" else "#146c43;"),
+              fmt_co2(net_tco2)
+            )
+          ),
+          ## Emission Partition (Carbon stock vs GHG Flux / Peat)
+          if (has_flux_part) {
+            tags$div(
+              class = "pt-1 mt-1",
+              tags$div(
+                class = "text-muted text-uppercase fw-bold",
+                style = "font-size: 0.65rem; letter-spacing: 0.4px; margin-bottom: 2px;",
+                "Partition (Net)"
+              ),
+              tags$div(
+                class = "d-flex justify-content-between align-items-center",
+                style = "font-size: 0.74rem;",
+                tags$span(style = "color: #6c757d;", icon("tree", class = "me-1"), "Carbon stock"),
+                tags$span(style = "font-weight: 600; color: #343a40;", fmt_co2(c_net_tco2))
+              ),
+              tags$div(
+                class = "d-flex justify-content-between align-items-center",
+                style = "font-size: 0.74rem;",
+                tags$span(
+                  class = "text-truncate",
+                  style = "color: #6c757d; max-width: 115px;",
+                  title = flux_label,
+                  icon("wind", class = "me-1"), flux_label
+                ),
+                tags$span(style = "font-weight: 600; color: #b02a37;", fmt_co2(f_net_tco2))
+              )
+            )
+          }
+        )
+      } else {
+        tags$div(
+          class = "text-center py-3 small",
+          style = "color: #6c757d;",
+          icon("chart-simple", class = "fa-lg mb-1 d-block", style = "color: #6c757d;"),
+          "No emission data yet"
+        )
+      }
     )
   })
 
@@ -5891,8 +8439,33 @@ observeEvent(v$map_catalog_version, {
     session$sendCustomMessage("set_bar_color", col)
   })
 
+  abacost_has_zone <- reactive({
+    if (identical(input$abacost_emission_mode, "projected")) {
+      isTRUE(attr(abacost_lc_changes(), "has_zone"))
+    } else {
+      !is.null(input$abacost_zone_map) && nzchar(input$abacost_zone_map)
+    }
+  })
+  output$abacost_has_zone <- reactive({ abacost_has_zone() })
+  outputOptions(output, "abacost_has_zone", suspendWhenHidden = FALSE)
+
+  abacost_has_flux <- reactive({
+    ot <- v$other_emission_df
+    if (is.null(ot) || !is.data.frame(ot) || nrow(ot) == 0) {
+      ot <- if (!is.null(v$abacus_data)) v$abacus_data$other_emission_factor else NULL
+    }
+    !is.null(ot) && is.data.frame(ot) && nrow(ot) > 0
+  })
+  output$abacost_has_flux <- reactive({ abacost_has_flux() })
+  outputOptions(output, "abacost_has_flux", suspendWhenHidden = FALSE)
+
   chart_widget <- reactive({
-    has_zone <- !is.null(input$abacost_zone_map) && nzchar(input$abacost_zone_map)
+    is_proj <- identical(input$abacost_emission_mode, "projected")
+    has_zone <- if (is_proj) {
+      isTRUE(attr(abacost_lc_changes(), "has_zone"))
+    } else {
+      !is.null(input$abacost_zone_map) && nzchar(input$abacost_zone_map)
+    }
     chosen_color <- if (!has_zone) {
       if (!is.null(input$abacost_bar_color) && nzchar(input$abacost_bar_color)) {
         input$abacost_bar_color
@@ -5902,11 +8475,22 @@ observeEvent(v$map_catalog_version, {
     } else {
       NULL
     }
+    npv_only <- isTRUE(v$abacost_npv_only_mode)
+    legend_title <- if (is_proj) {
+      sc_ztitle <- attr(abacost_lc_changes(), "zone_title")
+      if (!is.null(sc_ztitle) && nzchar(sc_ztitle)) sc_ztitle else "Zone"
+    } else {
+      if (!is.null(input$abacost_zone_map) && nzchar(input$abacost_zone_map) && !is.null(v$map_catalog[[input$abacost_zone_map]])) {
+        (v$map_catalog[[input$abacost_zone_map]]$label %||% "Zone")
+      } else {
+        "Zone"
+      }
+    }
     abacost_curve(
       data = abacost_calculated_data(),
       show_negatives = isTRUE(input$show_negatives),
       show_threshold_line = isTRUE(input$show_reference),
-      threshold_cost = as.numeric(input$reference_cost %||% 0.005),
+      threshold_cost = as.numeric(input$reference_cost %||% 5),
       color_theme = input$color_theme %||% "viridis",
       default_color = chosen_color,
       y_scale = input$y_scale %||% "logarithmic",
@@ -5921,12 +8505,35 @@ observeEvent(v$map_catalog_version, {
       tooltip_font_size = clean_fs(input$tooltip_font_size),
       annotation_font_size = clean_fs(input$annotation_font_size),
       threshold_text_font_size = clean_fs(input$threshold_text_font_size),
-      legend_title = if (!is.null(input$abacost_zone_map) && nzchar(input$abacost_zone_map) && !is.null(v$map_catalog[[input$abacost_zone_map]])) (v$map_catalog[[input$abacost_zone_map]]$label %||% "Zone") else "Zone"
+      x_title = if (npv_only) "Transition Area (ha)" else "Emission (tCO2)",
+      y_title = if (npv_only) "NPV difference ($/ha)" else "Abatement cost ($/tCO2)",
+      legend_title = legend_title
     )
   })
 
   output$curve <- renderAbacostCurve({
     chart_widget()
+  })
+
+  ## Hint banner shown above the curve when carbon stocks and flux emissions are absent
+  output$abacost_data_hint <- renderUI({
+    if (!isTRUE(v$abacost_npv_only_mode)) return(NULL)
+    npv_df <- isolate(v$npv_list)
+    has_npv <- !is.null(npv_df) && any(npv_df$npv != 0, na.rm = TRUE)
+    if (!has_npv) return(NULL)
+    tags$div(
+      class = "alert alert-warning d-flex align-items-start gap-2 py-2 px-3 mb-2",
+      style = "font-size: 0.85rem; border-radius: 6px;",
+      tags$i(class = "fa fa-triangle-exclamation mt-1 flex-shrink-0"),
+      tags$span(
+        tags$strong("Emissions factors not set. "),
+        "The curve is showing NPV difference ($/ha) vs. transition area (ha). ",
+        "To compute a true Abatement Cost Curve ($/tCO\u2082), ",
+        "please fill in values in the ",
+        tags$strong("Carbon Stocks"), " and/or ",
+        tags$strong("GHG Flux Emissions"), " tables."
+      )
+    )
   })
 
   download_html_handler <- downloadHandler(
@@ -6183,6 +8790,17 @@ observeEvent(v$map_catalog_version, {
 
     m2_mem <- align_stars_to_reference(m2_mem, m1_mem)
 
+    ## Safety: if m2 could not be aligned (CRS mismatch or warp failure), its
+    ## dimension may differ from m1. Detect this and bail out cleanly.
+    if (!isTRUE(length(m2_mem[[1]]) == length(m1_mem[[1]]))) {
+      showNotification(
+        "The two land cover maps have different coordinate systems and could not be aligned. Please re-project them to the same CRS before analysis.",
+        type = "error", duration = 10
+      )
+      v$lc_changes_df <- NULL
+      return()
+    }
+
     ## One aligned, NA-sentinel-substituted layer per zonation map. The sentinel
 
     ## keeps out-of-footprint cells in the table() instead of letting it drop
@@ -6206,11 +8824,15 @@ observeEvent(v$map_catalog_version, {
 
         next
 
-      zz <- align_stars_to_reference(zz, m1_mem)
+      ## Use reproject_and_align: reprojects to LC-map CRS first (safe for
+      ## integer zone IDs), then warps onto the grid.  Returns NULL on failure
+      ## so we can skip a mismatched zone layer rather than crashing table().
+      zz <- reproject_and_align(zz, m1_mem)
 
-      if (is.null(zz))
-
+      if (is.null(zz)) {
+        warning("Zone map '", nm, "' could not be aligned to the land cover map grid and will be excluded.")
         next
+      }
 
       vals <- zz[[1]]
 
@@ -6224,6 +8846,7 @@ observeEvent(v$map_catalog_version, {
     }
 
     cell_ha <- pixel_ha(m1_mem)
+    if (is.na(cell_ha) || cell_ha <= 0) cell_ha <- 1
     v1 <- as.vector(m1_mem[[1]])
     v2 <- as.vector(m2_mem[[1]])
     valid <- !is.na(v1) & !is.na(v2)
@@ -6238,23 +8861,33 @@ observeEvent(v$map_catalog_version, {
     }
 
     m <- tryCatch({
-      if (length(layers) == 0) {
-        tab <- table(lc1_id = v1[valid], lc2_id = v2[valid])
-        as.data.frame(tab, responseName = "area", stringsAsFactors = FALSE)
-      } else {
-        args_list <- list(lc1_id = v1[valid], lc2_id = v2[valid])
+      args_list <- list(lc1_id = v1[valid], lc2_id = v2[valid])
+      if (length(layers) > 0) {
         for (i in seq_along(layers)) {
           nm <- if (!is.null(layer_names) && i <= length(layer_names)) paste0("zone_", layer_names[i]) else paste0("zone_", i)
           args_list[[nm]] <- as.vector(layers[[i]][[1]])[valid]
         }
-        tab <- do.call(table, args_list)
-        res <- as.data.frame(tab, responseName = "area", stringsAsFactors = FALSE)
-        zone_cols <- grep("^zone_", colnames(res), value = TRUE)
-        for (zc in zone_cols) {
-          res[[zc]][which(res[[zc]] == as.character(all_id))] <- NA
-        }
-        res
       }
+
+      if (requireNamespace("data.table", quietly = TRUE)) {
+        dt <- data.table::as.data.table(args_list)
+        res <- dt[, .(area = .N), by = names(dt)]
+        res <- as.data.frame(res, stringsAsFactors = FALSE)
+      } else {
+        f <- interaction(args_list, drop = TRUE, lex.order = TRUE)
+        tab <- table(f)
+        tab <- tab[tab > 0]
+        keys <- strsplit(names(tab), ".", fixed = TRUE)
+        res <- as.data.frame(do.call(rbind, keys), stringsAsFactors = FALSE)
+        names(res) <- names(args_list)
+        res$area <- as.numeric(tab)
+      }
+
+      zone_cols <- grep("^zone_", colnames(res), value = TRUE)
+      for (zc in zone_cols) {
+        res[[zc]][which(res[[zc]] == all_id | res[[zc]] == as.character(all_id))] <- NA
+      }
+      res
     }, error = function(e) {
       warning("Memory limit in update_lc_matrix table: ", conditionMessage(e))
       NULL
@@ -6611,6 +9244,8 @@ observeEvent(v$map_catalog_version, {
   ## the map chosen in the other one.
 
   observe({
+    if (isTRUE(v$is_restoring_project)) return()
+
     v$map_catalog_version
 
     input$matrix_map1
@@ -6635,30 +9270,45 @@ observeEvent(v$map_catalog_version, {
 
     lc_choices <- map_choices_year(landcover_records)
 
-    id1 <- input$matrix_map1
+    if (isTRUE(v$restore_matrix_selection)) {
+      v$restore_matrix_selection <- FALSE
+      id1 <- isolate(v$matrix_map1_id)
+      id2 <- isolate(v$matrix_map2_id)
+    } else {
+      id1 <- input$matrix_map1
+      id2 <- input$matrix_map2
+    }
 
-    if (length(id1) != 1 || is.na(id1) || !nzchar(id1) || !(id1 %in% lc_ids))
-
-      id1 <- if (length(lc_ids) > 0) lc_ids[1] else ""
-
-    id2 <- input$matrix_map2
+    if (length(id1) != 1 || is.na(id1) || !nzchar(id1) || !(id1 %in% lc_ids)) {
+      fb1 <- isolate(v$matrix_map1_id)
+      if (is.null(fb1) || !nzchar(fb1) || !(fb1 %in% lc_ids)) {
+        fb1 <- isolate(input$analysis_map1)
+      }
+      id1 <- if (length(fb1) == 1 && nzchar(fb1) && fb1 %in% lc_ids) fb1
+             else if (length(lc_ids) > 0) lc_ids[1] else ""
+    }
 
     ## "None" is always a valid choice for the second map.
-
     if (length(id2) != 1 || is.na(id2) || !nzchar(id2)) {
-      id2 <- matrix_map_none
+      fb2 <- isolate(v$matrix_map2_id)
+      if (is.null(fb2) || !nzchar(fb2) || (fb2 != matrix_map_none && !(fb2 %in% lc_ids))) {
+        fb2 <- isolate(input$analysis_map2)
+      }
+      id2 <- if (length(fb2) == 1 && nzchar(fb2) && (fb2 == matrix_map_none || fb2 %in% lc_ids)) fb2
+             else matrix_map_none
     } else if (id2 != matrix_map_none && !(id2 %in% lc_ids)) {
-      id2 <- matrix_map_none
+      fb2 <- isolate(v$matrix_map2_id)
+      if (is.null(fb2) || !nzchar(fb2) || (fb2 != matrix_map_none && !(fb2 %in% lc_ids))) {
+        fb2 <- isolate(input$analysis_map2)
+      }
+      id2 <- if (length(fb2) == 1 && nzchar(fb2) && (fb2 == matrix_map_none || fb2 %in% lc_ids)) fb2
+             else matrix_map_none
     }
 
     ## When more than one land cover map is available, default the "After" slot
-
     ## to a different map so the changes matrix shows straight away. Only do
-
     ## this while the user has not made an explicit choice, so a deliberate
-
     ## "None" (single-map area chart) is preserved.
-
     if (!matrix_map2_user_set && length(lc_ids) > 1 &&
         identical(id2, matrix_map_none)) {
       candidate <- lc_ids[lc_ids != id1]
@@ -6671,42 +9321,59 @@ observeEvent(v$map_catalog_version, {
     pair <- order_map_pair(id1, id2, records)
 
     ## Each selector hides the map already taken by the other one, so the same
-
     ## land cover map can never be picked on both sides. In these choices the
-
     ## *values* are the map ids and the *names* are the year labels, so filter
-
     ## on the value side.
-
     choices1 <- lc_choices[unname(lc_choices) != pair$id2]
 
     lc_choices2 <- lc_choices[unname(lc_choices) != pair$id1]
 
     lc_choices2 <- c(stats::setNames(list(matrix_map_none), "None"), lc_choices2)
 
+    matrix_map1_sent <<- pair$id1
     matrix_map2_sent <<- pair$id2
 
-    updateSelectizeInput(session, "matrix_map1", choices = choices1, selected = pair$id1)
+    cur_m1 <- isolate(input$matrix_map1)
+    if (!identical(cur_m1, pair$id1)) {
+      updateSelectizeInput(session, "matrix_map1", choices = choices1, selected = pair$id1)
+    }
 
-    updateSelectizeInput(session, "matrix_map2", choices = lc_choices2, selected = pair$id2)
+    cur_m2 <- isolate(input$matrix_map2)
+    if (!identical(cur_m2, pair$id2)) {
+      updateSelectizeInput(session, "matrix_map2", choices = lc_choices2, selected = pair$id2)
+    }
 
-    updateSelectizeInput(session, "analysis_map1", choices = choices1, selected = pair$id1)
+    cur_a1 <- isolate(input$analysis_map1)
+    if (!identical(cur_a1, pair$id1)) {
+      updateSelectizeInput(session, "analysis_map1", choices = choices1, selected = pair$id1)
+    }
 
-    updateSelectizeInput(session, "analysis_map2", choices = lc_choices[unname(lc_choices) != pair$id1], selected = if (pair$id2 != matrix_map_none) pair$id2 else "")
+    target_a2 <- if (pair$id2 != matrix_map_none) pair$id2 else ""
+    cur_a2 <- isolate(input$analysis_map2)
+    if (!identical(cur_a2, target_a2)) {
+      updateSelectizeInput(session, "analysis_map2", choices = lc_choices[unname(lc_choices) != pair$id1], selected = target_a2)
+    }
   })
 
   observeEvent(input$analysis_map1, {
+    if (isTRUE(v$is_restoring_project)) return()
     sel <- input$analysis_map1
 
-    if (length(sel) == 1 && nzchar(sel) && !identical(input$matrix_map1, sel)) {
+    if (length(sel) == 1 && nzchar(sel) && !identical(isolate(input$matrix_map1), sel)) {
+      v$matrix_map1_id <- sel
+      matrix_map1_sent <<- sel
       updateSelectizeInput(session, "matrix_map1", selected = sel)
     }
   }, ignoreInit = TRUE)
 
   observeEvent(input$analysis_map2, {
+    if (isTRUE(v$is_restoring_project)) return()
     sel <- input$analysis_map2
 
-    if (length(sel) == 1 && nzchar(sel) && !identical(input$matrix_map2, sel)) {
+    if (length(sel) == 1 && nzchar(sel) && !identical(isolate(input$matrix_map2), sel)) {
+      v$matrix_map2_id <- sel
+      matrix_map2_sent <<- sel
+      matrix_map2_user_set <<- TRUE
       updateSelectizeInput(session, "matrix_map2", selected = sel)
     }
   }, ignoreInit = TRUE)
@@ -6717,10 +9384,39 @@ observeEvent(v$map_catalog_version, {
 
   ## programmatic updates (those match the last value we sent).
 
-  observeEvent(input$matrix_map2, {
-    if (!identical(input$matrix_map2, matrix_map2_sent))
+  observeEvent(input$matrix_map1, {
+    val <- input$matrix_map1
+    if (is.null(val) || !nzchar(val)) return()
+    if (!identical(val, matrix_map1_sent)) {
+      v$matrix_map1_id <- val
+    }
 
+    ## Year-ordering: filter matrix_map2 choices to years strictly after map1
+    choices2 <- .emission_lc_filtered(val, "after")
+    m2 <- isolate(input$matrix_map2)
+    sel2 <- if (length(m2) == 1 && nzchar(m2) && m2 %in% unname(choices2)) m2 else {
+      if (length(choices2) > 0) unname(choices2)[length(choices2)] else ""
+    }
+    matrix_map2_sent <<- sel2
+    updateSelectizeInput(session, "matrix_map2", choices = choices2, selected = sel2)
+  }, ignoreInit = TRUE)
+
+  observeEvent(input$matrix_map2, {
+    val <- input$matrix_map2
+    if (is.null(val) || !nzchar(val)) return()
+    if (!identical(val, matrix_map2_sent)) {
       matrix_map2_user_set <<- TRUE
+      v$matrix_map2_id <- val
+    }
+
+    ## Year-ordering: filter matrix_map1 choices to years strictly before map2
+    choices1 <- .emission_lc_filtered(val, "before")
+    m1 <- isolate(input$matrix_map1)
+    sel1 <- if (length(m1) == 1 && nzchar(m1) && m1 %in% unname(choices1)) m1 else {
+      if (length(choices1) > 0) unname(choices1)[1] else ""
+    }
+    matrix_map1_sent <<- sel1
+    updateSelectizeInput(session, "matrix_map1", choices = choices1, selected = sel1)
   }, ignoreInit = TRUE)
 
   ## Rebuild the matrix when the map pair OR the zonation selection changes.
@@ -6739,6 +9435,8 @@ observeEvent(v$map_catalog_version, {
 
   observeEvent(list(input$matrix_map1, input$matrix_map2,
                     input$matrix_zone_map, v$mapz_stars), {
+    if (isTRUE(v$is_restoring_project)) return()
+
     sel <- matrix_changes()
 
     if (is.null(sel)) {
@@ -7621,16 +10319,6 @@ observeEvent(v$map_catalog_version, {
       v$c_emission_total <- if (length(pos_em) > 0) sum(pos_em, na.rm = TRUE) * cell_ha else 0
 
       v$c_sequestration_total <- if (length(neg_em) > 0) abs(sum(neg_em, na.rm = TRUE)) * cell_ha else 0
-
-      if (!is.null(v$map_ghg_stars)) {
-        v$map_all_stars <- tryCatch(me + v$map_ghg_stars, error = function(e) me)
-      } else {
-        v$map_all_stars <- me
-      }
-
-      v$all_emission_total <- sum(c(v$c_emission_total, v$other_emission_total), na.rm = TRUE)
-
-      v$all_sequestration_total <- sum(c(v$c_sequestration_total, v$other_sequestration_total), na.rm = TRUE)
     } else {
       df <- v$lc_changes_df
 
@@ -7658,10 +10346,6 @@ observeEvent(v$map_catalog_version, {
         v$c_emission_total <- sum(df[df$e > 0, "e"], na.rm = TRUE)
 
         v$c_sequestration_total <- abs(sum(df[df$e < 0, "e"], na.rm = TRUE))
-
-        v$all_emission_total <- sum(c(v$c_emission_total, v$other_emission_total), na.rm = TRUE)
-
-        v$all_sequestration_total <- sum(c(v$c_sequestration_total, v$other_sequestration_total), na.rm = TRUE)
       }
     }
   })
@@ -8672,9 +11356,75 @@ map_render_ids <- c("mapc", "map_ghg", "map_all")
     res
   }
 
-  ## Helper: generate the next unique source label when a land cover or zone conflict is detected.
+  ## Helper: parse applies_to tokens into structured LC and Zone sets
+  parse_applies_tokens <- function(tokens) {
+    if (is.null(tokens) || length(tokens) == 0) {
+      return(list(lc_all = TRUE, lc_ids = character(0), z_all = TRUE, z_map = list()))
+    }
+    is_sentinel <- function(tok) {
+      tok %in% c(paste0("lc:", all_id), paste0("z:", all_id), as.character(all_id)) || grepl(":-999$", tok)
+    }
+
+    lc_raw <- tokens[grepl("^lc:", tokens)]
+    bare   <- tokens[!grepl("^(lc|z):", tokens)]
+    lc_raw <- c(lc_raw, bare)
+
+    lc_all <- (length(lc_raw) == 0) || any(vapply(lc_raw, is_sentinel, logical(1)))
+    lc_ids <- if (!lc_all) sub("^lc:", "", lc_raw) else character(0)
+
+    z_raw  <- tokens[grepl("^z:", tokens)]
+    z_all  <- (length(z_raw) == 0) || any(vapply(z_raw, is_sentinel, logical(1)))
+    z_map  <- list()
+    if (!z_all) {
+      for (zt in z_raw) {
+        if (!is_sentinel(zt)) {
+          p <- unlist(strsplit(zt, ":"))
+          if (length(p) >= 3) {
+            rid <- p[2]
+            zid <- p[3]
+            z_map[[rid]] <- unique(c(z_map[[rid]], zid))
+          } else if (length(p) == 2) {
+            zid <- p[2]
+            z_map[["default"]] <- unique(c(z_map[["default"]], zid))
+          }
+        }
+      }
+      if (length(z_map) == 0) z_all <- TRUE
+    }
+
+    list(lc_all = lc_all, lc_ids = unique(lc_ids), z_all = z_all, z_map = z_map)
+  }
+
+  ## Helper: check if two applies_to token sets conflict (overlap in BOTH LC and Zone dimensions)
+  applies_conflict <- function(a_tokens, b_tokens) {
+    pa <- parse_applies_tokens(a_tokens)
+    pb <- parse_applies_tokens(b_tokens)
+
+    # 1. Land cover dimension: conflict only if LC sets overlap (or either applies to all LC)
+    lc_overlap <- pa$lc_all || pb$lc_all || (length(intersect(pa$lc_ids, pb$lc_ids)) > 0)
+    if (!lc_overlap) return(FALSE)
+
+    # 2. Zone dimension: conflict only if Zone sets overlap (or either applies to all zones)
+    if (pa$z_all || pb$z_all) {
+      zone_overlap <- TRUE
+    } else {
+      shared_maps <- intersect(names(pa$z_map), names(pb$z_map))
+      if (length(shared_maps) > 0) {
+        zone_overlap <- any(vapply(shared_maps, function(sm) {
+          length(intersect(pa$z_map[[sm]], pb$z_map[[sm]])) > 0
+        }, logical(1)))
+      } else {
+        # Different zonation maps can co-occur on the same spatial pixel
+        zone_overlap <- TRUE
+      }
+    }
+
+    lc_overlap && zone_overlap
+  }
+
+  ## Helper: generate the next unique source label when an overlapping land cover and zone conflict is detected.
   ## Source labels are case-insensitive.
-  get_next_source_label <- function(src, tokens, source_tokens_map) {
+  get_next_source_label <- function(src, cur_tokens, other_rows_df) {
     src_clean <- trimws(src)
     if (!nzchar(src_clean)) src_clean <- "Source_1"
 
@@ -8690,8 +11440,22 @@ map_render_ids <- c("mapc", "map_ghg", "map_all")
       num <- num + 1L
       cand <- paste0(base, "_", num)
       cand_lower <- tolower(cand)
-      existing_tokens <- source_tokens_map[[cand_lower]]
-      if (is.null(existing_tokens) || !any(tokens %in% existing_tokens)) {
+
+      has_cand_conflict <- FALSE
+      if (!is.null(other_rows_df) && nrow(other_rows_df) > 0) {
+        for (k in seq_len(nrow(other_rows_df))) {
+          s_k <- tolower(trimws(as.character(other_rows_df$source[k])))
+          if (s_k == cand_lower) {
+            a_k <- trimws(as.character(other_rows_df$applies_to[k]))
+            toks_k <- if (nzchar(a_k)) trimws(unlist(strsplit(a_k, ";"))) else character(0)
+            if (applies_conflict(cur_tokens, toks_k)) {
+              has_cand_conflict <- TRUE
+              break
+            }
+          }
+        }
+      }
+      if (!has_cand_conflict) {
         return(cand)
       }
     }
@@ -9152,34 +11916,26 @@ map_render_ids <- c("mapc", "map_ghg", "map_all")
       df
     }
 
-    is_sentinel <- function(tok) {
-      tok %in% c(paste0("lc:", all_id), paste0("z:", all_id)) || grepl(":-999$", tok)
-    }
-
-    source_tokens_map <- list()
+    cur_src_lower <- tolower(source_val)
+    conflict <- FALSE
     if (nrow(other_rows_df) > 0) {
       for (j in seq_len(nrow(other_rows_df))) {
         s_j <- tolower(trimws(as.character(other_rows_df$source[j])))
-        a_j <- trimws(as.character(other_rows_df$applies_to[j]))
-        toks <- if (nzchar(a_j)) trimws(unlist(strsplit(a_j, ";"))) else character(0)
-        toks <- toks[nzchar(toks) & !vapply(toks, is_sentinel, logical(1))]
-        source_tokens_map[[s_j]] <- unique(c(source_tokens_map[[s_j]], toks))
-      }
-    }
-
-    cur_toks <- raw_applies[nzchar(raw_applies) & !vapply(raw_applies, is_sentinel, logical(1))]
-    cur_src_lower <- tolower(source_val)
-    conflict <- FALSE
-    if (length(cur_toks) > 0 && !is.null(source_tokens_map[[cur_src_lower]])) {
-      if (any(cur_toks %in% source_tokens_map[[cur_src_lower]])) {
-        conflict <- TRUE
+        if (s_j == cur_src_lower) {
+          a_j <- trimws(as.character(other_rows_df$applies_to[j]))
+          toks_j <- if (nzchar(a_j)) trimws(unlist(strsplit(a_j, ";"))) else character(0)
+          if (applies_conflict(raw_applies, toks_j)) {
+            conflict <- TRUE
+            break
+          }
+        }
       }
     }
 
     if (conflict) {
-      new_source <- get_next_source_label(source_val, cur_toks, source_tokens_map)
+      new_source <- get_next_source_label(source_val, raw_applies, other_rows_df)
       showNotification(
-        sprintf("Duplicate land cover/zone within '%s': automatically renamed to '%s'.", source_val, new_source),
+        sprintf("Duplicate land cover and zone combination within '%s': automatically renamed to '%s'.", source_val, new_source),
         type = "warning",
         duration = 6
       )
@@ -9470,10 +12226,16 @@ map_render_ids <- c("mapc", "map_ghg", "map_all")
       mo <- m1
       mo[!is.na(mo)] <- 0
     } else {
+      progress <- Progress$new(session, min = 0, max = 1)
+      on.exit(progress$close(), add = TRUE)
+      progress$set(0.1, message = "Recalculating GHG Flux Emissions", detail = "Preparing spatial rasters...")
+
       v1 <- as.character(m1[[1]])
       v2 <- as.character(m2[[1]])
       N <- length(v1)
       valid_mask <- !is.na(v1) & !is.na(v2)
+
+      progress$set(0.25, detail = "Loading and aligning zonation maps...")
 
       # Load and align ALL zonation maps available in v$map_catalog
       records <- v$map_catalog
@@ -9485,7 +12247,7 @@ map_render_ids <- c("mapc", "map_ghg", "map_all")
         zs_mem <- if (inherits(zs, "stars_proxy")) tryCatch(stars::st_as_stars(zs), error = function(e) NULL) else zs
         if (is.null(zs_mem)) next
         if (!identical(stars::st_dimensions(m1), stars::st_dimensions(zs_mem))) {
-          zs_mem <- align_stars_to_reference(zs_mem, m1)
+          zs_mem <- reproject_and_align(zs_mem, m1)
         }
         if (!is.null(zs_mem) && identical(stars::st_dimensions(m1), stars::st_dimensions(zs_mem))) {
           z_vals[[rid]] <- as.character(zs_mem[[1]])
@@ -9496,7 +12258,7 @@ map_render_ids <- c("mapc", "map_ghg", "map_all")
       if (!is.null(v$mapz_stars) && length(z_vals) == 0) {
         mzs <- if (inherits(v$mapz_stars, "stars_proxy")) tryCatch(stars::st_as_stars(v$mapz_stars), error = function(e) NULL) else v$mapz_stars
         if (!identical(stars::st_dimensions(m1), stars::st_dimensions(mzs)))
-          mzs <- align_stars_to_reference(mzs, m1)
+          mzs <- reproject_and_align(mzs, m1)
         if (!is.null(mzs) && identical(stars::st_dimensions(m1), stars::st_dimensions(mzs)))
           z_vals[["__active_zone__"]] <- as.character(mzs[[1]])
       }
@@ -9538,33 +12300,28 @@ map_render_ids <- c("mapc", "map_ghg", "map_all")
         )
       })
 
-      # Function to match a row against a land cover raster state (v1 or v2)
-      match_row_pixels <- function(p_row, vt) {
-        hit <- valid_mask & !is.na(vt)
-        if (p_row$lc_restricted) {
-          hit <- hit & (vt %in% p_row$target_lc)
-        }
-        if (length(p_row$zone_map_targets) > 0) {
-          for (rid in names(p_row$zone_map_targets)) {
-            target_zids <- unique(p_row$zone_map_targets[[rid]])
-            vz <- z_vals[[rid]]
-            # If specified zonation map not in z_vals, fallback to first available zonation map
-            if (is.null(vz) && length(z_vals) > 0) {
-              vz <- z_vals[[1]]
-            }
-            if (is.null(vz)) {
-              hit <- rep(FALSE, N)
-              break
-            }
-            if (as.character(all_id) %in% target_zids) {
-              hit <- hit & !is.na(vz) & (vz != "0")
-            } else {
-              hit <- hit & !is.na(vz) & (vz %in% target_zids)
-            }
+      # Pre-compute spatial zone hit masks once per factor row
+      # (since zone layers do not change between time 1 and time 2)
+      compute_zone_mask <- function(p_row) {
+        if (length(p_row$zone_map_targets) == 0) return(TRUE)
+        z_hit <- TRUE
+        for (rid in names(p_row$zone_map_targets)) {
+          target_zids <- unique(p_row$zone_map_targets[[rid]])
+          vz <- z_vals[[rid]]
+          if (is.null(vz) && length(z_vals) > 0) vz <- z_vals[[1]]
+          if (is.null(vz)) return(rep(FALSE, N))
+          if (as.character(all_id) %in% target_zids) {
+            z_hit <- z_hit & (!is.na(vz) & vz != "0")
+          } else {
+            z_hit <- z_hit & (!is.na(vz) & (vz %in% target_zids))
           }
         }
-        hit
+        z_hit
       }
+
+      row_zone_masks <- lapply(parsed_rows, compute_zone_mask)
+
+      progress$set(0.5, detail = "Calculating emission factors across landscape...")
 
       # Compute emission factor maps for time 1 and time 2
       # Multi-zonation logic:
@@ -9574,8 +12331,15 @@ map_render_ids <- c("mapc", "map_ghg", "map_all")
       total_ef_2 <- numeric(N)
 
       unique_sources <- unique(df_clean$source)
+      n_src <- length(unique_sources)
 
-      for (src in unique_sources) {
+      for (s_i in seq_along(unique_sources)) {
+        src <- unique_sources[s_i]
+        progress$set(
+          0.5 + 0.3 * (s_i / n_src),
+          detail = sprintf("Processing source '%s' (%d of %d)...", src, s_i, n_src)
+        )
+
         src_row_indices <- which(vapply(parsed_rows, function(pr) pr$source == src, logical(1)))
 
         sum_ef_1 <- numeric(N)
@@ -9586,33 +12350,46 @@ map_render_ids <- c("mapc", "map_ghg", "map_all")
         for (idx in src_row_indices) {
           pr <- parsed_rows[[idx]]
           ef_val <- pr$efactor
+          zm <- row_zone_masks[[idx]]
 
-          hit1 <- match_row_pixels(pr, v1)
-          if (any(hit1)) {
-            sum_ef_1[hit1] <- sum_ef_1[hit1] + ef_val
-            cnt_ef_1[hit1] <- cnt_ef_1[hit1] + 1L
+          # Evaluate time 1
+          if (pr$lc_restricted) {
+            h1 <- which(valid_mask & zm & (v1 %in% pr$target_lc))
+          } else {
+            h1 <- which(valid_mask & zm)
+          }
+          if (length(h1) > 0) {
+            sum_ef_1[h1] <- sum_ef_1[h1] + ef_val
+            cnt_ef_1[h1] <- cnt_ef_1[h1] + 1L
           }
 
-          hit2 <- match_row_pixels(pr, v2)
-          if (any(hit2)) {
-            sum_ef_2[hit2] <- sum_ef_2[hit2] + ef_val
-            cnt_ef_2[hit2] <- cnt_ef_2[hit2] + 1L
+          # Evaluate time 2
+          if (pr$lc_restricted) {
+            h2 <- which(valid_mask & zm & (v2 %in% pr$target_lc))
+          } else {
+            h2 <- h1 # If unrestricted land cover, time 2 mask is identical to time 1
+          }
+          if (length(h2) > 0) {
+            sum_ef_2[h2] <- sum_ef_2[h2] + ef_val
+            cnt_ef_2[h2] <- cnt_ef_2[h2] + 1L
           }
         }
 
         # Average where overlapping within the same source
         avg_ef_1 <- numeric(N)
-        has1 <- cnt_ef_1 > 0L
-        avg_ef_1[has1] <- sum_ef_1[has1] / cnt_ef_1[has1]
+        has1 <- which(cnt_ef_1 > 0L)
+        if (length(has1) > 0) avg_ef_1[has1] <- sum_ef_1[has1] / cnt_ef_1[has1]
 
         avg_ef_2 <- numeric(N)
-        has2 <- cnt_ef_2 > 0L
-        avg_ef_2[has2] <- sum_ef_2[has2] / cnt_ef_2[has2]
+        has2 <- which(cnt_ef_2 > 0L)
+        if (length(has2) > 0) avg_ef_2[has2] <- sum_ef_2[has2] / cnt_ef_2[has2]
 
         # Add to total (additive across different sources)
         total_ef_1 <- total_ef_1 + avg_ef_1
         total_ef_2 <- total_ef_2 + avg_ef_2
       }
+
+      progress$set(0.85, detail = "Aggregating spatial totals and intensity map...")
 
       mo1 <- m1
       mo1[[1]] <- total_ef_1
@@ -9626,21 +12403,41 @@ map_render_ids <- c("mapc", "map_ghg", "map_all")
     v$map_ghg_stars <- mo
     v$ghg_ready <- TRUE
 
-    if (!is.null(v$mapc_stars)) {
-      v$map_all_stars <- tryCatch(mo + v$mapc_stars, error = function(e) mo)
+    cell_ha <- if (exists("pixel_ha", mode = "function") && !is.null(m1)) pixel_ha(m1) else 1
+    if (is.na(cell_ha) || cell_ha <= 0) cell_ha <- 1
+
+    v$other_emission_total <- sum(mo[mo > 0][[1]], na.rm = TRUE) * cell_ha
+    v$other_sequestration_total <- abs(sum(mo[mo < 0][[1]], na.rm = TRUE)) * cell_ha
+  })
+
+  ### COMBINED EMISSION CALCULATION ####################
+  observe({
+    c_map <- v$mapc_stars
+    ghg_map <- v$map_ghg_stars
+    if (!is.null(c_map) && !is.null(ghg_map)) {
+      v$map_all_stars <- tryCatch(c_map + ghg_map, error = function(e) c_map)
+    } else if (!is.null(c_map)) {
+      v$map_all_stars <- c_map
+    } else if (!is.null(ghg_map)) {
+      v$map_all_stars <- ghg_map
     } else {
-      v$map_all_stars <- mo
+      v$map_all_stars <- NULL
     }
 
-    v$other_emission_total <- sum(mo[mo > 0][[1]], na.rm = T)
-    v$other_sequestration_total <- abs(sum(mo[mo < 0][[1]], na.rm = T))
-    v$all_emission_total <- v$c_emission_total + v$other_emission_total
-    v$all_sequestration_total <- v$c_sequestration_total + v$other_sequestration_total
+    c_em  <- v$c_emission_total %||% 0
+    c_seq <- v$c_sequestration_total %||% 0
+    o_em  <- v$other_emission_total %||% 0
+    o_seq <- v$other_sequestration_total %||% 0
+
+    v$all_emission_total <- sum(c(c_em, o_em), na.rm = TRUE)
+    v$all_sequestration_total <- sum(c(c_seq, o_seq), na.rm = TRUE)
   })
 
   ### UPDATE ABACUS DATA ######################
 
   observe({
+    if (isTRUE(v$is_restoring_project)) return()
+
     if (is.null(v$lc_changes_df))
 
       return()
@@ -10076,15 +12873,18 @@ map_render_ids <- c("mapc", "map_ghg", "map_all")
     }
   }, ignoreInit = TRUE)
 
-  selected_scenario <- reactive({
-    sc_idx <- as.integer(selected_scenario_index())
+  get_scenario_by_index <- function(i) {
     scenarios <- scenario_catalog()
+    if (length(scenarios) == 0 && !is.null(v$scenario_list) && length(v$scenario_list) > 0) {
+      scenarios <- lapply(v$scenario_list, function(x) x$abacus_scenario$scenario)
+    }
     if (length(scenarios) == 0) return(NULL)
-    if (is.na(sc_idx) || sc_idx < 1 || sc_idx > length(scenarios)) {
-      sc_idx <- 1L
+    sc_idx <- suppressWarnings(as.integer(i))
+    if (is.na(sc_idx) || sc_idx < 1L || sc_idx > length(scenarios)) {
+      return(NULL)
     }
     cat_sc <- scenarios[[sc_idx]]
-    overrides <- scenario_overrides()
+    overrides <- if (exists("scenario_overrides", mode = "function")) scenario_overrides() else list()
     scenario <- overrides[[as.character(sc_idx)]]
     if (is.null(scenario)) {
       scenario <- cat_sc
@@ -10097,19 +12897,17 @@ map_render_ids <- c("mapc", "map_ghg", "map_all")
       if (is.null(scenario$n_iteration))
         scenario$n_iteration <- cat_sc$n_iteration
       # Always carry immutable config fields from the catalog entry.
-      # The widget update payload (sc_update) never includes these, so without this
-      # they would be lost after the first widget edit, breaking has_scenario_zones().
-      if (is.null(scenario$zone_map))    scenario$zone_map    <- cat_sc$zone_map
-      if (is.null(scenario$zone_maps))   scenario$zone_maps   <- cat_sc$zone_maps
-      if (is.null(scenario$zone_layers)) scenario$zone_layers <- cat_sc$zone_layers
-      if (is.null(scenario$zonation))    scenario$zonation    <- cat_sc$zonation
+      if (is.null(scenario$zone_map))     scenario$zone_map     <- cat_sc$zone_map
+      if (is.null(scenario$zone_maps))    scenario$zone_maps    <- cat_sc$zone_maps
+      if (is.null(scenario$zone_layers))  scenario$zone_layers  <- cat_sc$zone_layers
+      if (is.null(scenario$zonation))     scenario$zonation     <- cat_sc$zonation
       if (is.null(scenario$flux_sources)) scenario$flux_sources <- cat_sc$flux_sources
-      if (is.null(scenario$period))      scenario$period      <- cat_sc$period
-      if (is.null(scenario$abacus_data)) scenario$abacus_data <- cat_sc$abacus_data
-      if (is.null(scenario$zone_src))    scenario$zone_src    <- cat_sc$zone_src
-      if (is.null(scenario$map1_year))   scenario$map1_year   <- cat_sc$map1_year
-      if (is.null(scenario$map2_year))   scenario$map2_year   <- cat_sc$map2_year
-      if (is.null(scenario$zone_sf))     scenario$zone_sf     <- cat_sc$zone_sf
+      if (is.null(scenario$period))       scenario$period       <- cat_sc$period
+      if (is.null(scenario$abacus_data))  scenario$abacus_data  <- cat_sc$abacus_data
+      if (is.null(scenario$zone_src))     scenario$zone_src     <- cat_sc$zone_src
+      if (is.null(scenario$map1_year))    scenario$map1_year    <- cat_sc$map1_year
+      if (is.null(scenario$map2_year))    scenario$map2_year    <- cat_sc$map2_year
+      if (is.null(scenario$zone_sf))      scenario$zone_sf      <- cat_sc$zone_sf
     }
     if (!is.null(scenario) && !is.null(v$lc_list_df) && is.data.frame(v$lc_list_df) && nrow(v$lc_list_df) > 0) {
       if (!is.null(scenario$landcover)) {
@@ -10120,6 +12918,16 @@ map_render_ids <- c("mapc", "map_ghg", "map_all")
       }
     }
     scenario
+  }
+
+  selected_scenario <- reactive({
+    sc_idx <- as.integer(selected_scenario_index())
+    scenarios <- scenario_catalog()
+    if (length(scenarios) == 0) return(NULL)
+    if (is.na(sc_idx) || sc_idx < 1 || sc_idx > length(scenarios)) {
+      sc_idx <- 1L
+    }
+    get_scenario_by_index(sc_idx)
   })
 
   n_iterations <- reactive({
@@ -10198,14 +13006,29 @@ map_render_ids <- c("mapc", "map_ghg", "map_all")
     paste(yr, yr + period_years, sep = "-")
   })
 
+  strip_scenario_for_widget <- function(sc) {
+    if (is.null(sc)) return(NULL)
+    sc$map1_stars <- NULL
+    sc$map2_stars <- NULL
+    sc$mapz_stars <- NULL
+    sc$zone_sf <- NULL
+    sc$zone_src <- NULL
+    sc$zone_layers <- NULL
+    sc$abacus_data <- NULL
+    sc
+  }
+
   render_data <- reactive({
     req(v$abacus_data)
+    cat(sprintf("[PERF] render_data COMPUTING at %s\n", format(Sys.time(), "%H:%M:%OS3")))
     data <- projection_project()
     req(data)
     data$project$n_iteration <- n_iterations()
     if (!is.null(v$lc_list_df) && is.data.frame(v$lc_list_df) && nrow(v$lc_list_df) > 0) {
       data$landcover <- update_landcover_colors(data$landcover, v$lc_list_df)
     }
+    data$scenario <- NULL
+    data$zone_sf <- NULL
     data
   })
 
@@ -10236,28 +13059,11 @@ map_render_ids <- c("mapc", "map_ghg", "map_all")
     } else {
       unname(choices)[1]
     }
-    update_toolbar_input_select("sel_scenario", choices = choices, selected = selected)
-
-    if (has_scenario_zones()) {
-      sc_i2 <- suppressWarnings(as.integer(selected[1]))
-      cats2 <- scenario_catalog()
-      ab_cur <- if (!is.na(sc_i2) && sc_i2 >= 1L && sc_i2 <= length(cats2))
-        cats2[[sc_i2]]$abacus_data %||% v$abacus_data else v$abacus_data
-      zone_ids_vec   <- if (!is.null(ab_cur$zone) && nrow(ab_cur$zone) > 0) ab_cur$zone$zone_id else 0L
-      zone_labels_vec <- if (!is.null(ab_cur$zone) && nrow(ab_cur$zone) > 0) ab_cur$zone$label else "All Zones"
-      zone_choices <- setNames(as.character(zone_ids_vec), zone_labels_vec)
-      if (length(zone_choices) > 0) {
-        cur_z <- input$sel_zone
-        sel_z <- if (length(cur_z) > 0 && as.character(cur_z[1]) %in% unname(zone_choices)) {
-          as.character(cur_z[1])
-        } else {
-          unname(zone_choices)[1]
-        }
-        updateSelectInput(session, "sel_zone", choices = zone_choices, selected = sel_z)
-      } else {
-        updateSelectInput(session, "sel_zone", choices = character(0))
-      }
-    }
+    tryCatch({
+      update_toolbar_input_select("sel_scenario", choices = choices, selected = selected)
+    }, error = function(e) {
+      tryCatch(updateSelectInput(session, "sel_scenario", choices = choices, selected = selected), error = function(e2) NULL)
+    })
   })
 
   observe({
@@ -10276,7 +13082,7 @@ map_render_ids <- c("mapc", "map_ghg", "map_all")
     )
     zone_choices <- setNames(as.character(zone_ids_vec), zone_labels_vec)
     if (length(zone_choices) > 0) {
-      current_zone <- input$sel_zone
+      current_zone <- isolate(input$sel_zone)
       sel_zone_val <- if (length(current_zone) > 0 && as.character(current_zone[1]) %in% unname(zone_choices)) {
         as.character(current_zone[1])
       } else {
@@ -10344,6 +13150,8 @@ map_render_ids <- c("mapc", "map_ghg", "map_all")
       }
     }
     scenario_tpm_edits(NULL)
+    emission_data(NULL)
+    baseline_emission_data(NULL)
   }, ignoreInit = TRUE)
 
   output$scenario_description_text <- renderUI({
@@ -10739,6 +13547,18 @@ map_render_ids <- c("mapc", "map_ghg", "map_all")
     if (!is.null(v$scenario_list) && sc_idx <= length(v$scenario_list)) {
       v$scenario_list[[sc_idx]]$label <- label
       v$scenario_list[[sc_idx]]$desc <- description
+      if (!is.na(n_it) && n_it >= 1) {
+        v$scenario_list[[sc_idx]]$n_iteration <- n_it
+        if (!is.null(v$scenario_list[[sc_idx]]$abacus_scenario$scenario)) {
+          v$scenario_list[[sc_idx]]$abacus_scenario$scenario$n_iteration <- n_it
+        }
+      }
+    }
+    if (!is.na(n_it) && n_it >= 1) {
+      v$n_iteration <- n_it
+      if (!is.null(v$abacus_data) && !is.null(v$abacus_data$project)) {
+        v$abacus_data$project$n_iteration <- n_it
+      }
     }
     removeModal()
   }, ignoreInit = TRUE)
@@ -10865,6 +13685,29 @@ map_render_ids <- c("mapc", "map_ghg", "map_all")
       cur_m2 <- if (length(lc_choices) > 1) unname(lc_choices)[2] else unname(lc_choices)[1]
     }
 
+    ## Year-ordered initial choices: map1 shows years before map2, map2 shows years after map1
+    records <- isolate(v$map_catalog)
+    lc_records <- records[vapply(records, function(r) identical(r$type, "Land cover map"), logical(1))]
+    lc_records <- lc_records[order(vapply(lc_records, function(r) r$year, integer(1)))]
+    get_year <- function(id) {
+      rec <- lc_records[[id]]
+      if (!is.null(rec)) suppressWarnings(as.integer(rec$year)) else integer(0)
+    }
+    y1 <- get_year(cur_m1); y2 <- get_year(cur_m2)
+    ## Swap if out of order
+    if (length(y1) == 1 && length(y2) == 1 && !is.na(y1) && !is.na(y2) && y1 > y2) {
+      tmp <- cur_m1; cur_m1 <- cur_m2; cur_m2 <- tmp
+      tmp_y <- y1; y1 <- y2; y2 <- tmp_y
+    }
+    choices_m1 <- if (length(y2) == 1 && !is.na(y2)) {
+      res <- lc_choices[vapply(unname(lc_choices), function(id) { r <- lc_records[[id]]; !is.null(r) && r$year < y2 }, logical(1))]
+      if (length(res) == 0) lc_choices[unname(lc_choices) != cur_m2] else res
+    } else lc_choices[unname(lc_choices) != cur_m2]
+    choices_m2 <- if (length(y1) == 1 && !is.na(y1)) {
+      res <- lc_choices[vapply(unname(lc_choices), function(id) { r <- lc_records[[id]]; !is.null(r) && r$year > y1 }, logical(1))]
+      if (length(res) == 0) lc_choices[unname(lc_choices) != cur_m1] else res
+    } else lc_choices[unname(lc_choices) != cur_m1]
+
     cur_zones <- parse_map_selection(isolate(input$matrix_zone_map))
     cur_zones <- setdiff(cur_zones, "none")
     default_zones <- intersect(cur_zones, unname(zone_choices))
@@ -10902,7 +13745,7 @@ map_render_ids <- c("mapc", "map_ghg", "map_all")
                 shiny::selectizeInput(
                   "new_scenario_map1",
                   NULL,
-                  choices = lc_choices,
+                  choices = choices_m1,
                   selected = cur_m1,
                   width = "180px",
                   options = list(placeholder = "Before map")
@@ -10911,7 +13754,7 @@ map_render_ids <- c("mapc", "map_ghg", "map_all")
                 shiny::selectizeInput(
                   "new_scenario_map2",
                   NULL,
-                  choices = lc_choices,
+                  choices = choices_m2,
                   selected = cur_m2,
                   width = "180px",
                   options = list(placeholder = "After map")
@@ -10995,6 +13838,29 @@ map_render_ids <- c("mapc", "map_ghg", "map_all")
       show_add_scenario_modal()
     }
   })
+
+  ## Year-ordering: when user changes map1 in the scenario modal, filter map2 to
+  ## years strictly after, and vice versa. Uses the same .emission_lc_filtered
+  ## helper defined earlier in this server function.
+  observeEvent(input$new_scenario_map1, {
+    m1 <- input$new_scenario_map1; req(nzchar(m1))
+    choices2 <- .emission_lc_filtered(m1, "after")
+    m2 <- isolate(input$new_scenario_map2)
+    sel2 <- if (length(m2) == 1 && nzchar(m2) && m2 %in% unname(choices2)) m2 else {
+      if (length(choices2) > 0) unname(choices2)[length(choices2)] else ""
+    }
+    updateSelectizeInput(session, "new_scenario_map2", choices = choices2, selected = sel2)
+  }, ignoreInit = TRUE)
+
+  observeEvent(input$new_scenario_map2, {
+    m2 <- input$new_scenario_map2; req(nzchar(m2))
+    choices1 <- .emission_lc_filtered(m2, "before")
+    m1 <- isolate(input$new_scenario_map1)
+    sel1 <- if (length(m1) == 1 && nzchar(m1) && m1 %in% unname(choices1)) m1 else {
+      if (length(choices1) > 0) unname(choices1)[1] else ""
+    }
+    updateSelectizeInput(session, "new_scenario_map1", choices = choices1, selected = sel1)
+  }, ignoreInit = TRUE)
 
   observeEvent(input$confirm_add_scenario, {
     label <- trimws(input$new_scenario_label %||% "")
@@ -11145,11 +14011,20 @@ map_render_ids <- c("mapc", "map_ghg", "map_all")
     scenario_overrides(overrides)
     selected_scenario_index(as.character(new_index))
 
+    # Reset any stale transient edits so the newly created scenario starts cleanly with zero deviation
+    scenario_tpm_edits(NULL)
+    emission_data(NULL)
+    baseline_emission_data(NULL)
+
     choices <- setNames(
       as.character(seq_along(all_scenarios)),
       vapply(all_scenarios, function(s) s$label %||% paste("Scenario", s$id), character(1))
     )
-    update_toolbar_input_select("sel_scenario", choices = choices, selected = as.character(new_index))
+    tryCatch({
+      update_toolbar_input_select("sel_scenario", choices = choices, selected = as.character(new_index))
+    }, error = function(e) {
+      tryCatch(updateSelectInput(session, "sel_scenario", choices = choices, selected = as.character(new_index)), error = function(e2) NULL)
+    })
 
     # Immediately sync sel_zone with the scenario zone table
     if (!is.null(ab) && !is.null(ab$zone) && is.data.frame(ab$zone) && nrow(ab$zone) > 0) {
@@ -11194,7 +14069,11 @@ map_render_ids <- c("mapc", "map_ghg", "map_all")
       scenario_overrides(list())
       v$scenario_list <- list()
       selected_scenario_index("")
-      update_toolbar_input_select("sel_scenario", choices = c("(No scenarios)" = ""), selected = "")
+      tryCatch({
+        update_toolbar_input_select("sel_scenario", choices = c("(No scenarios)" = ""), selected = "")
+      }, error = function(e) {
+        tryCatch(updateSelectInput(session, "sel_scenario", choices = c("(No scenarios)" = ""), selected = ""), error = function(e2) NULL)
+      })
       return()
     }
     sc_left <- scenarios[-sc_idx]
@@ -11222,14 +14101,18 @@ map_render_ids <- c("mapc", "map_ghg", "map_all")
       as.character(seq_along(sc_left)),
       vapply(sc_left, function(s) s$label %||% paste("Scenario", s$id), character(1))
     )
-    update_toolbar_input_select("sel_scenario", choices = choices, selected = new_sel_idx)
+    tryCatch({
+      update_toolbar_input_select("sel_scenario", choices = choices, selected = new_sel_idx)
+    }, error = function(e) {
+      tryCatch(updateSelectInput(session, "sel_scenario", choices = choices, selected = new_sel_idx), error = function(e2) NULL)
+    })
   }, ignoreInit = TRUE)
 
   observe({
     req(v$abacus_data)
     choices <- iteration_choices()
     if (is.null(choices) || length(choices) == 0) return()
-    current_iteration <- as.character(input$sel_iteration)
+    current_iteration <- isolate(as.character(input$sel_iteration))
     selected <- if (length(current_iteration) > 0 && as.character(current_iteration[1]) %in% unname(choices))
       as.character(current_iteration[1])
     else if ("1" %in% unname(choices))
@@ -11245,8 +14128,35 @@ map_render_ids <- c("mapc", "map_ghg", "map_all")
     period_data <- input[["area_plot_period"]]
     period <- suppressWarnings(as.integer(period_data$iteration))
     if (!is.na(period) && period >= 0 && period <= n_iterations()) {
-      updateSelectInput(session, "sel_iteration", selected = as.character(period))
+      cur_it <- isolate(as.character(input$sel_iteration))
+      if (!identical(cur_it, as.character(period))) {
+        updateSelectInput(session, "sel_iteration", selected = as.character(period))
+      }
     }
+  }, ignoreInit = TRUE)
+
+  # Push period/zone changes in-place to already-mounted widgets via custom messages.
+  # This avoids full R re-renders (JSON re-serialization) on every sel_iteration / sel_zone switch.
+  observeEvent(list(input$sel_iteration, selected_zone()), {
+    iter <- suppressWarnings(as.integer(input$sel_iteration))
+    if (is.na(iter)) iter <- 1L
+    zone <- selected_zone()
+    cat(sprintf("[PERF] set_view observer fired: iter=%s zone=%s at %s\n", iter, zone, format(Sys.time(), "%H:%M:%OS3")))
+
+    p <- shiny::Progress$new(session, min = 0, max = 1)
+    on.exit(p$close(), add = TRUE)
+    p$set(message = "Updating Scenario View", detail = sprintf("Period: %s | Zone: %s", iter, zone), value = 0.3)
+
+    session$sendCustomMessage(
+      type    = "set_view_widget_out",
+      message = list(iteration = iter, zone = zone)
+    )
+    p$set(value = 0.7, detail = "Rendering charts...")
+    session$sendCustomMessage(
+      type    = "set_view_area_plot",
+      message = list(iteration = iter, zone = zone)
+    )
+    p$set(value = 1.0, detail = "Done")
   }, ignoreInit = TRUE)
 
   observeEvent(input[["widget_out_baseline"]], {
@@ -11258,6 +14168,7 @@ map_render_ids <- c("mapc", "map_ghg", "map_all")
 
   observeEvent(input[["widget_out_update"]], {
     update_data <- input[["widget_out_update"]]
+    cat(sprintf("[PERF] widget_out_update fired at %s\n", format(Sys.time(), "%H:%M:%OS3")))
     if (!is.null(update_data$emission)) {
       emission_data(update_data$emission)
     }
@@ -11265,45 +14176,79 @@ map_render_ids <- c("mapc", "map_ghg", "map_all")
       baseline_emission_data(update_data$baseline_emission)
     }
     if (!is.null(update_data$scenario)) {
-      sc_cat <- scenario_catalog()
+      sc_cat <- isolate(scenario_catalog())
       if (length(sc_cat) == 0) return()
-      sc_idx <- as.integer(input$sel_scenario)
+      sc_idx <- as.integer(isolate(input$sel_scenario))
       if (is.na(sc_idx) || sc_idx < 1 || sc_idx > length(sc_cat)) {
         sc_idx <- 1L
       }
-      overrides <- scenario_overrides()
+      overrides <- isolate(scenario_overrides())
       existing_sc <- overrides[[as.character(sc_idx)]] %||% sc_cat[[sc_idx]]
       sc_update <- update_data$scenario
       if (!is.null(existing_sc)) {
         sc_update$id <- existing_sc$id
         sc_update$label <- existing_sc$label
         sc_update$description <- existing_sc$description
+        if (!is.null(existing_sc$n_iteration)) {
+          sc_update$n_iteration <- existing_sc$n_iteration
+        }
         sc_update$zone_sf <- existing_sc$zone_sf
         sc_update$zone_maps <- existing_sc$zone_maps
         sc_update$zone_map <- existing_sc$zone_map
         sc_update$zone_src <- existing_sc$zone_src
         sc_update$abacus_data <- existing_sc$abacus_data
       }
-      overrides[[as.character(sc_idx)]] <- sc_update
-      scenario_overrides(overrides)
-      if (!is.null(update_data$scenario) && !is.null(update_data$scenario$tpm)) {
-        scenario_tpm_edits(update_data$scenario$tpm)
-      } else if (!is.null(update_data$scenario)) {
-        scenario_tpm_edits(NULL)
+
+      # Guard against infinite update loops: only update scenario state if TPM actually changed
+      old_tpm <- if (!is.null(existing_sc)) existing_sc$tpm else NULL
+      new_tpm <- sc_update$tpm
+      is_empty_tpm <- function(x) is.null(x) || length(x) == 0 || (is.data.frame(x) && nrow(x) == 0)
+
+      tpm_changed <- if (is_empty_tpm(old_tpm) && is_empty_tpm(new_tpm)) {
+        FALSE
+      } else if (is_empty_tpm(old_tpm) != is_empty_tpm(new_tpm)) {
+        TRUE
+      } else if (identical(old_tpm, new_tpm)) {
+        FALSE
+      } else {
+        df_a <- tryCatch(as.data.frame(old_tpm), error = function(e) NULL)
+        df_b <- tryCatch(as.data.frame(new_tpm), error = function(e) NULL)
+        if (is.null(df_a) || is.null(df_b)) {
+          !identical(old_tpm, new_tpm)
+        } else if (nrow(df_a) != nrow(df_b)) {
+          TRUE
+        } else {
+          keys <- intersect(c("iteration", "zone_id", "lc1_id", "lc2_id", "area", "r", "lock"), intersect(names(df_a), names(df_b)))
+          if (length(keys) == 0) {
+            !isTRUE(all.equal(df_a, df_b, check.attributes = FALSE))
+          } else {
+            !isTRUE(all.equal(df_a[, keys, drop = FALSE], df_b[, keys, drop = FALSE], check.attributes = FALSE))
+          }
+        }
       }
-      # Sync with v$scenario_list
-      if (sc_idx <= length(v$scenario_list)) {
-        v$scenario_list[[sc_idx]] <- list(
-          label = sc_update$label %||% paste("Scenario", sc_idx),
-          desc = sc_update$description %||% "",
-          abacus_scenario = list(
-            scenario = sc_update,
-            projection = update_data$projection,
-            emission = update_data$emission,
-            baseline_emission = update_data$baseline_emission,
-            baseline_projection = update_data$baseline_projection
+
+      if (tpm_changed) {
+        overrides[[as.character(sc_idx)]] <- sc_update
+        scenario_overrides(overrides)
+        if (!is.null(update_data$scenario) && !is.null(update_data$scenario$tpm)) {
+          scenario_tpm_edits(update_data$scenario$tpm)
+        } else if (!is.null(update_data$scenario)) {
+          scenario_tpm_edits(NULL)
+        }
+        # Sync with v$scenario_list
+        if (sc_idx <= length(v$scenario_list)) {
+          v$scenario_list[[sc_idx]] <- list(
+            label = sc_update$label %||% paste("Scenario", sc_idx),
+            desc = sc_update$description %||% "",
+            abacus_scenario = list(
+              scenario = sc_update,
+              projection = update_data$projection,
+              emission = update_data$emission,
+              baseline_emission = update_data$baseline_emission,
+              baseline_projection = update_data$baseline_projection
+            )
           )
-        )
+        }
       }
     }
   }, ignoreInit = TRUE)
@@ -11311,15 +14256,18 @@ map_render_ids <- c("mapc", "map_ghg", "map_all")
   # Render Scenario Editor Widget
   output$widget_out <- render_scenario_editor({
     req(v$abacus_data)
-    sc <- selected_scenario()
-    iter <- as.integer(input$sel_iteration)
+    cat(sprintf("[PERF] widget_out RENDERING at %s\n", format(Sys.time(), "%H:%M:%OS3")))
+    sc <- strip_scenario_for_widget(selected_scenario())
+    # Use isolate() so that period/zone switches do NOT trigger a full re-render.
+    # Period and zone are pushed in-place via sendCustomMessage("set_view_widget_out").
+    iter <- isolate(as.integer(input$sel_iteration))
     if (is.na(iter)) iter <- 1L
 
     scenario_editor(
       data               = render_data(),
       scenario           = sc,
       selected_iteration = iter,
-      selected_zone      = selected_zone(),
+      selected_zone      = isolate(selected_zone()),
       selected_lc        = 0
     )
   })
@@ -11667,15 +14615,16 @@ map_render_ids <- c("mapc", "map_ghg", "map_all")
 
   area_plot_widget <- reactive({
     req(v$abacus_data)
-    sc <- selected_scenario()
-    iter <- as.integer(input$sel_iteration)
+    cat(sprintf("[PERF] area_plot_widget RENDERING at %s\n", format(Sys.time(), "%H:%M:%OS3")))
+    sc <- strip_scenario_for_widget(selected_scenario())
+    iter <- suppressWarnings(as.integer(input$sel_iteration))
     if (is.na(iter)) iter <- 1L
 
     lc_area_chart(
-      data               = render_data(),
-      scenario           = sc,
-      selected_iteration = iter,
-      selected_zone      = selected_zone(),
+      data                  = render_data(),
+      scenario              = sc,
+      selected_iteration    = iter,
+      selected_zone         = selected_zone(),
       show_period_selection = TRUE
     )
   })
@@ -11684,15 +14633,68 @@ map_render_ids <- c("mapc", "map_ghg", "map_all")
     area_plot_widget()
   })
 
+  current_scenario_emissions <- reactive({
+    req(v$abacus_data)
+    sc_idx <- suppressWarnings(as.integer(selected_scenario_index()))
+    sc <- selected_scenario()
+    if (is.null(sc)) return(NULL)
+
+    sc_n <- sc$n_iteration %||% v$n_iteration %||% 4L
+    sc_ab <- sc$abacus_data %||% v$abacus_data
+
+    # Check if this scenario has any modified TPM transitions
+    active_tpm <- scenario_tpm_edits()
+    if (is.null(active_tpm) || length(active_tpm) == 0 || (is.data.frame(active_tpm) && nrow(active_tpm) == 0)) {
+      active_tpm <- sc$tpm %||%
+        (if (!is.null(v$scenario_list) && !is.na(sc_idx) && sc_idx <= length(v$scenario_list)) v$scenario_list[[sc_idx]]$abacus_scenario$scenario$tpm else NULL)
+    }
+    has_tpm_mods <- !is.null(active_tpm) && is.data.frame(active_tpm) && nrow(active_tpm) > 0
+
+    # Resolve baseline emissions
+    base_em <- if (!is.null(v$abacus_baseline) && !is.null(v$abacus_baseline$emission)) {
+      v$abacus_baseline$emission
+    } else if (!is.null(v$scenario_list) && !is.na(sc_idx) && sc_idx <= length(v$scenario_list) &&
+               !is.null(v$scenario_list[[sc_idx]]$abacus_scenario$baseline_emission)) {
+      v$scenario_list[[sc_idx]]$abacus_scenario$baseline_emission
+    } else if (!is.null(sc$baseline_emission)) {
+      sc$baseline_emission
+    } else if (!is.null(baseline_emission_data())) {
+      baseline_emission_data()
+    } else {
+      base_calc <- tryCatch(calculate_abacus_emission(sc_ab, n_iteration = sc_n), error = function(e) NULL)
+      if (!is.null(base_calc)) base_calc else NULL
+    }
+
+    # Resolve scenario projected emissions
+    sc_em <- NULL
+    if (!has_tpm_mods) {
+      # When the scenario has no modifications from baseline, its emission is exactly the baseline emission
+      sc_em <- base_em
+    } else {
+      cur_ed <- emission_data()
+      if (!is.null(cur_ed) && !is.null(cur_ed$iteration_emission) && nrow(cur_ed$iteration_emission) > 0) {
+        sc_em <- cur_ed
+      } else {
+        sc_proj_calc <- tryCatch(calculate_abacus_emission(sc_ab, scenario_tpm = active_tpm, n_iteration = sc_n), error = function(e) NULL)
+        sc_em <- if (!is.null(sc_proj_calc)) sc_proj_calc else base_em
+      }
+    }
+
+    iter_em <- if (!is.null(sc_em)) sc_em$iteration_emission else NULL
+    bl_iter_em <- if (!is.null(base_em)) base_em$iteration_emission else NULL
+    if (is.null(iter_em) || is.null(bl_iter_em) || nrow(iter_em) == 0 || nrow(bl_iter_em) == 0) {
+      return(NULL)
+    }
+
+    list(
+      iteration_emission = iter_em,
+      baseline_iteration_emission = bl_iter_em
+    )
+  })
+
   emission_plot_widget <- reactive({
-    emissions <- emission_data()
-    baseline_emissions <- baseline_emission_data()
-    iteration_emission <- if (!is.null(emissions)) emissions$iteration_emission else NULL
-    baseline_iteration_emission <- if (!is.null(baseline_emissions)) baseline_emissions$iteration_emission else NULL
-    if (is.null(iteration_emission) ||
-        is.null(baseline_iteration_emission) ||
-        nrow(iteration_emission) == 0 ||
-        nrow(baseline_iteration_emission) == 0) {
+    cur_em <- current_scenario_emissions()
+    if (is.null(cur_em)) {
       return(
         plotly::plot_ly(type = "scatter", mode = "text") %>%
           plotly::add_annotations(
@@ -11708,6 +14710,9 @@ map_render_ids <- c("mapc", "map_ghg", "map_all")
           )
       )
     }
+
+    iteration_emission <- cur_em$iteration_emission
+    baseline_iteration_emission <- cur_em$baseline_iteration_emission
 
     years <- iteration_year()
     iteration_emission$year <- years[iteration_emission$iteration + 1]
@@ -11800,10 +14805,10 @@ map_render_ids <- c("mapc", "map_ghg", "map_all")
     em_type <- input$projection_summary_emission_type %||% "net"
     if (!(em_type %in% c("net", "positive", "negative"))) em_type <- "net"
 
-    baseline_emissions <- baseline_emission_data() %||% v$abacus_baseline$emission
+    baseline_emissions <- baseline_emission_data() %||% (if (!is.null(v$abacus_baseline)) v$abacus_baseline$emission else NULL)
     if (is.null(baseline_emissions) && !is.null(v$abacus_data)) {
-      v$abacus_baseline <- tryCatch(calculate_abacus_emission(v$abacus_data), error = function(e) NULL)
-      baseline_emissions <- if (!is.null(v$abacus_baseline)) v$abacus_baseline$emission else NULL
+      calc_bl <- tryCatch(calculate_abacus_emission(v$abacus_data), error = function(e) NULL)
+      baseline_emissions <- if (!is.null(calc_bl)) calc_bl$emission else NULL
     }
     baseline_iter_df <- extract_iteration_emission(baseline_emissions, em_type)
     if (is.null(baseline_iter_df) || nrow(baseline_iter_df) == 0) {
@@ -11832,88 +14837,62 @@ map_render_ids <- c("mapc", "map_ghg", "map_all")
     if (is.na(bl_p_yr) || bl_p_yr <= 0) bl_p_yr <- (v$period_year %||% 10L)
     if (is.na(bl_p_yr) || bl_p_yr <= 0) bl_p_yr <- 10L
 
-    get_sc_years <- function(sc_item, sc_ab, n_it) {
-      d1_raw <- if (!is.null(sc_ab) && !is.null(sc_ab$project)) sc_ab$project$date1 else (sc_item$map1_year %||% bl_y_start)
-      d2_raw <- if (!is.null(sc_ab) && !is.null(sc_ab$project)) sc_ab$project$date2 else (sc_item$map2_year %||% (bl_y_start + bl_p_yr))
-      d1 <- as_iso_date(d1_raw, bl_y_start)
-      d2 <- as_iso_date(d2_raw, bl_y_start + bl_p_yr)
-      y1 <- as.integer(format(d1, "%Y"))
-      if (is.na(y1) || y1 < 1000L) y1 <- bl_y_start
-      p_yr <- round(as.numeric(difftime(d2, d1, units = "days")) / 7 / 52.25)
-      if (is.na(p_yr) || p_yr <= 0) p_yr <- bl_p_yr
-      if (is.na(p_yr) || p_yr <= 0) p_yr <- 10L
-      n_count <- suppressWarnings(as.integer(n_it))
-      if (is.na(n_count) || n_count < 1L) n_count <- 4L
-      y1 + (0:n_count) * p_yr
+    cumulate_trajectory <- function(iter_df, y_start, p_yr) {
+      if (is.null(iter_df) || nrow(iter_df) == 0) return(NULL)
+      iter_df <- iter_df[order(iter_df$iteration), , drop = FALSE]
+      cum_vals <- cumsum(iter_df$emission) / 1e3
+      years <- y_start + iter_df$iteration * p_yr
+      labels <- paste0(years, "\u2013", years + p_yr,
+                       ifelse(iter_df$iteration == 0, " [Baseline]", ""))
+      data.frame(
+        iteration = iter_df$iteration,
+        year = years,
+        cum_emission_kt = cum_vals,
+        period_lbl = labels,
+        stringsAsFactors = FALSE
+      )
     }
-
-    cumulate <- function(df, sc_years = NULL) {
-      if (is.null(df) || nrow(df) == 0) return(NULL)
-      df <- df[order(df$iteration), , drop = FALSE]
-      df$cum_emission_kt <- cumsum(df$emission) / 1e3
-      max_it <- max(df$iteration)
-      if (!is.null(sc_years) && length(sc_years) >= max_it + 1) {
-        df$year <- sc_years[df$iteration + 1]
-      } else {
-        base_y <- if (!is.null(sc_years) && length(sc_years) > 0) sc_years[1] else bl_y_start
-        p_step <- if (!is.null(sc_years) && length(sc_years) >= 2) sc_years[2] - sc_years[1] else bl_p_yr
-        if (is.na(p_step) || p_step <= 0) p_step <- bl_p_yr
-        df$year <- base_y + df$iteration * p_step
-      }
-      df
-    }
-
-    bl_years <- bl_y_start + (0:max(baseline_iter_df$iteration, 4L)) * bl_p_yr
-    bl_cum <- cumulate(baseline_iter_df, bl_years)
-    bl_end_years <- bl_cum$year + bl_p_yr
-    bl_period_lbl <- paste0(bl_cum$year, "\u2013", bl_end_years)   # e.g. "2000–2010"
 
     sc_cat <- scenario_catalog()
     if (length(sc_cat) == 0 && !is.null(v$scenario_list) && length(v$scenario_list) > 0) {
-      sc_cat <- v$scenario_list
+      sc_cat <- lapply(v$scenario_list, function(x) x$abacus_scenario$scenario)
     }
 
     p <- plotly::plot_ly()
+    all_years_combined <- integer(0)
 
-    if (length(sc_cat) == 0) {
-      col_baseline <- "#335C67"
-      p <- p %>% plotly::add_trace(
-        x = bl_cum$year,
-        y = bl_cum$cum_emission_kt,
-        name = "Baseline",
-        type = "scatter",
-        mode = "lines+markers",
-        line = list(color = col_baseline, width = 2.5, dash = "dash"),
-        marker = list(color = col_baseline, size = 7),
-        customdata = bl_period_lbl,
-        hovertemplate = "<b>Baseline</b> [%{customdata}]: %{y:,.1f} kt CO\u2082e<extra></extra>"
-      )
-    } else {
-      palette <- c("#E09F3E", "#2A9D8F", "#E76F51", "#264653", "#457B9D",
-                   "#F4A261", "#9B5DE5", "#00BBF9", "#00F5D4", "#F15BB5",
-                   "#6A994E", "#DDA15E")
-      if (length(sc_cat) > length(palette)) {
-        palette <- grDevices::colorRampPalette(palette)(length(sc_cat))
-      }
+    palette <- c("#E09F3E", "#2A9D8F", "#E76F51", "#264653", "#457B9D",
+                 "#F4A261", "#9B5DE5", "#00BBF9", "#00F5D4", "#F15BB5",
+                 "#6A994E", "#DDA15E")
+    if (length(sc_cat) > length(palette)) {
+      palette <- grDevices::colorRampPalette(palette)(length(sc_cat))
+    }
 
-      cur_sc_idx <- suppressWarnings(as.integer(selected_scenario_index()))
+    cur_sc_idx <- suppressWarnings(as.integer(selected_scenario_index()))
 
-      all_sc_years_list <- list()
-      all_sc_p_yr_list <- list()
-
+    if (length(sc_cat) > 0) {
       for (i in seq_along(sc_cat)) {
-        sc_item <- (if (exists("scenario_overrides", mode = "function")) scenario_overrides()[[as.character(i)]] else NULL) %||% sc_cat[[i]]
+        sc_item <- get_scenario_by_index(i) %||% sc_cat[[i]]
         sc_label <- sc_item$label %||% paste("Scenario", sc_item$id %||% i)
         sc_col <- palette[((i - 1) %% length(palette)) + 1]
+        fill_sc <- grDevices::adjustcolor(sc_col, alpha.f = 0.2)
 
-        # Resolve scenario abacus_data and iteration count
         sc_ab <- sc_item$abacus_data %||%
           (if (!is.null(v$scenario_list) && i <= length(v$scenario_list)) v$scenario_list[[i]]$abacus_scenario$scenario$abacus_data else NULL) %||%
           v$abacus_data
         sc_n <- sc_item$n_iteration %||% 4L
-        sc_years <- get_sc_years(sc_item, sc_ab, sc_n)
 
-        # 1. Baseline emissions for this scenario (independent computation fallback)
+        # Compute scenario years
+        d1_raw <- if (!is.null(sc_ab) && !is.null(sc_ab$project)) sc_ab$project$date1 else (sc_item$map1_year %||% bl_y_start)
+        d2_raw <- if (!is.null(sc_ab) && !is.null(sc_ab$project)) sc_ab$project$date2 else (sc_item$map2_year %||% (bl_y_start + bl_p_yr))
+        d1 <- as_iso_date(d1_raw, bl_y_start)
+        d2 <- as_iso_date(d2_raw, bl_y_start + bl_p_yr)
+        y1_sc <- as.integer(format(d1, "%Y"))
+        if (is.na(y1_sc) || y1_sc < 1000L) y1_sc <- bl_y_start
+        p_yr_sc <- round(as.numeric(difftime(d2, d1, units = "days")) / 7 / 52.25)
+        if (is.na(p_yr_sc) || p_yr_sc <= 0) p_yr_sc <- bl_p_yr
+
+        # 1. Baseline emissions for this scenario
         sc_base_obj <- NULL
         if (!is.na(cur_sc_idx) && cur_sc_idx == i && !is.null(baseline_emission_data())) {
           sc_base_obj <- baseline_emission_data()
@@ -11926,12 +14905,6 @@ map_render_ids <- c("mapc", "map_ghg", "map_all")
           sc_base_calc <- tryCatch(calculate_abacus_emission(sc_ab, n_iteration = sc_n), error = function(e) NULL)
           if (!is.null(sc_base_calc)) {
             sc_base_obj <- sc_base_calc
-            if (!is.null(v$scenario_list) && i <= length(v$scenario_list)) {
-              if (is.null(v$scenario_list[[i]]$abacus_scenario)) {
-                v$scenario_list[[i]]$abacus_scenario <- list(scenario = sc_item)
-              }
-              v$scenario_list[[i]]$abacus_scenario$baseline_emission <- sc_base_calc
-            }
           }
         }
         sc_base_iter_df <- extract_iteration_emission(sc_base_obj, em_type)
@@ -11939,7 +14912,7 @@ map_render_ids <- c("mapc", "map_ghg", "map_all")
           sc_base_iter_df <- baseline_iter_df
         }
 
-        # 2. Projected emissions for this scenario (independent computation fallback)
+        # 2. Projected emissions for this scenario
         sc_em_obj <- NULL
         if (!is.na(cur_sc_idx) && cur_sc_idx == i && !is.null(emission_data())) {
           sc_em_obj <- emission_data()
@@ -11955,75 +14928,73 @@ map_render_ids <- c("mapc", "map_ghg", "map_all")
             sc_proj_calc <- tryCatch(calculate_abacus_emission(sc_ab, scenario_tpm = sc_tpm, n_iteration = sc_n), error = function(e) NULL)
             if (!is.null(sc_proj_calc)) {
               sc_em_obj <- sc_proj_calc
-              if (!is.null(v$scenario_list) && i <= length(v$scenario_list)) {
-                if (is.null(v$scenario_list[[i]]$abacus_scenario)) {
-                  v$scenario_list[[i]]$abacus_scenario <- list(scenario = sc_item)
-                }
-                v$scenario_list[[i]]$abacus_scenario$emission <- sc_proj_calc
-              }
             }
           }
         }
+
         sc_iter_df <- extract_iteration_emission(sc_em_obj, em_type)
         if (is.null(sc_iter_df)) {
           sc_iter_df <- sc_base_iter_df
         }
 
-        # Normalize iteration 0 (historical reference period): scenario emission must
-        # equal baseline emission at iteration 0 because interventions do not alter
-        # the past.  JS may compute them differently when scenario.landcover carries
-        # custom carbon stocks, so we force alignment here.
+        # Normalize iteration 0 to baseline (historical reference period cannot change)
         if (!is.null(sc_iter_df) && !is.null(sc_base_iter_df) &&
             0 %in% sc_iter_df$iteration && 0 %in% sc_base_iter_df$iteration) {
-          base_em0 <- sc_base_iter_df$emission[sc_base_iter_df$iteration == 0]
-          sc_iter_df$emission[sc_iter_df$iteration == 0] <- base_em0[1]
+          sc_iter_df$emission[sc_iter_df$iteration == 0] <- sc_base_iter_df$emission[sc_base_iter_df$iteration == 0][1]
         }
 
-        sc_base_cum <- cumulate(sc_base_iter_df, sc_years)
-        sc_cum <- cumulate(sc_iter_df, sc_years)
+        sc_bl_traj <- cumulate_trajectory(sc_base_iter_df, y1_sc, p_yr_sc)
+        sc_proj_traj <- cumulate_trajectory(sc_iter_df, y1_sc, p_yr_sc)
 
-        fill_col <- grDevices::adjustcolor(sc_col, alpha.f = 0.18)
+        if (!is.null(sc_bl_traj) && !is.null(sc_proj_traj)) {
+          all_years_combined <- c(all_years_combined, sc_bl_traj$year, sc_proj_traj$year)
 
-        # Period-range labels for hover (e.g. "2000–2010"), derived from the
-        # scenario's own year step so they stay correct for custom periods.
-        sc_p_yr <- if (!is.null(sc_base_cum) && nrow(sc_base_cum) >= 2) {
-          sc_base_cum$year[2] - sc_base_cum$year[1]
-        } else {
-          bl_p_yr
+          # Trace 1: Scenario Baseline (dashed, open circles, color of scenario)
+          p <- p %>% plotly::add_trace(
+            x = sc_bl_traj$year,
+            y = sc_bl_traj$cum_emission_kt,
+            name = paste0(sc_label, " (Baseline)"),
+            type = "scatter",
+            mode = "lines+markers",
+            line = list(color = sc_col, width = 1.5, dash = "dash"),
+            marker = list(color = sc_col, symbol = "circle-open", size = 6),
+            customdata = sc_bl_traj$period_lbl,
+            hovertemplate = paste0("<b>", sc_label, " (Baseline)</b> [%{customdata}]: %{y:,.1f} kt CO\u2082e<extra></extra>"),
+            showlegend = TRUE
+          )
+
+          # Trace 2: Scenario Intervention (solid line, fill to baseline via tonexty)
+          p <- p %>% plotly::add_trace(
+            x = sc_proj_traj$year,
+            y = sc_proj_traj$cum_emission_kt,
+            name = sc_label,
+            type = "scatter",
+            mode = "lines+markers",
+            line = list(color = sc_col, width = 2.5),
+            marker = list(color = sc_col, size = 7),
+            fill = "tonexty",
+            fillcolor = fill_sc,
+            customdata = sc_proj_traj$period_lbl,
+            hovertemplate = paste0("<b>", sc_label, "</b> [%{customdata}]: %{y:,.1f} kt CO\u2082e<extra></extra>"),
+            showlegend = TRUE
+          )
         }
-        all_sc_years_list[[i]] <- sc_years
-        all_sc_p_yr_list[[i]]  <- sc_p_yr
-        sc_base_period_lbl <- paste0(sc_base_cum$year, "\u2013", sc_base_cum$year + sc_p_yr)
-        sc_period_lbl      <- paste0(sc_cum$year,      "\u2013", sc_cum$year      + sc_p_yr)
-
-        # Baseline projection trace — rendered first so the fill references it
+      }
+    } else {
+      # Fallback when no scenarios exist: plot single baseline
+      bl_traj <- cumulate_trajectory(baseline_iter_df, bl_y_start, bl_p_yr)
+      if (!is.null(bl_traj)) {
+        all_years_combined <- bl_traj$year
         p <- p %>% plotly::add_trace(
-          x = sc_base_cum$year,
-          y = sc_base_cum$cum_emission_kt,
-          name = paste0(sc_label, " (Baseline)"),
+          x = bl_traj$year,
+          y = bl_traj$cum_emission_kt,
+          name = "Baseline",
           type = "scatter",
           mode = "lines+markers",
-          line = list(color = sc_col, width = 2, dash = "dash"),
-          marker = list(color = sc_col, size = 6, symbol = "circle-open"),
-          customdata = sc_base_period_lbl,
-          hovertemplate = paste0("<b>", sc_label, " (Baseline)</b> [%{customdata}]: %{y:,.1f} kt CO\u2082e<extra></extra>"),
-          showlegend = TRUE
-        )
-
-        # Intervention projection trace — fill = "tonexty" shades between this
-        # line and the preceding baseline trace for the same scenario.
-        p <- p %>% plotly::add_trace(
-          x = sc_cum$year,
-          y = sc_cum$cum_emission_kt,
-          name = sc_label,
-          type = "scatter",
-          mode = "lines+markers",
-          line = list(color = sc_col, width = 2.5),
-          marker = list(color = sc_col, size = 7),
-          fill = "tonexty",
-          fillcolor = fill_col,
-          customdata = sc_period_lbl,
-          hovertemplate = paste0("<b>", sc_label, "</b> [%{customdata}]: %{y:,.1f} kt CO\u2082e<extra></extra>"),
+          line = list(color = "#335C67", width = 2.5, dash = "dash"),
+          marker = list(color = "#335C67", size = 7),
+          customdata = bl_traj$period_lbl,
+          hovertemplate = "<b>Baseline</b> [%{customdata}]: %{y:,.1f} kt CO\u2082e<extra></extra>",
           showlegend = TRUE
         )
       }
@@ -12035,64 +15006,34 @@ map_render_ids <- c("mapc", "map_ghg", "map_all")
       "Cumulative Net Emissions (kt CO\u2082e)"
     )
 
-    # Compute full scope timeline across ALL scenarios and baseline
-    all_trace_years <- sort(unique(c(
-      bl_cum$year,
-      if (length(all_sc_years_list) > 0) unlist(all_sc_years_list) else numeric(0)
-    )))
-    if (length(all_trace_years) == 0) all_trace_years <- bl_years
-
-    min_start_year <- min(all_trace_years, na.rm = TRUE)
-    max_start_year <- max(all_trace_years, na.rm = TRUE)
-    span_yr <- max_start_year - min_start_year
-
-    all_steps <- unique(c(bl_p_yr, if (length(all_sc_p_yr_list) > 0) unlist(all_sc_p_yr_list) else numeric(0)))
-    all_steps <- all_steps[!is.na(all_steps) & all_steps > 0]
-
-    # Primary scenario period step (modal value or default 10)
-    primary_p_yr <- if (length(all_steps) > 0) {
-      step_tab <- table(all_steps)
-      as.numeric(names(step_tab)[which.max(step_tab)])
-    } else 10L
-    if (is.na(primary_p_yr) || primary_p_yr <= 0) primary_p_yr <- 10L
-
-    # Choose clean, comfortable tick spacing to prevent crowded/overlapping labels (aim for 4-7 ticks)
-    n_primary <- if (span_yr > 0) ceiling(span_yr / primary_p_yr) + 1 else 1
-    if (n_primary >= 3 && n_primary <= 7) {
-      tick_step <- primary_p_yr
-    } else if (span_yr <= 15) {
-      tick_step <- if (span_yr > 0 && span_yr <= 6) 2L else 5L
-    } else if (span_yr <= 35) {
-      tick_step <- if (primary_p_yr == 5L && (ceiling(span_yr / 5L) + 1) <= 7) 5L else 10L
-    } else if (span_yr <= 70) {
-      tick_step <- 10L
-    } else {
-      tick_step <- 20L
+    all_years_uniq <- sort(unique(all_years_combined))
+    if (length(all_years_uniq) == 0) all_years_uniq <- bl_y_start
+    tick_step <- bl_p_yr
+    if (length(all_years_uniq) > 1) {
+      diffs <- diff(all_years_uniq)
+      diffs <- diffs[diffs > 0]
+      if (length(diffs) > 0) tick_step <- min(diffs)
     }
+    if (is.na(tick_step) || tick_step <= 0) tick_step <- 10L
 
-    end_tick <- if (span_yr == 0) min_start_year + tick_step else ceiling(span_yr / tick_step) * tick_step + min_start_year
-    chart_tick_vals <- seq(from = min_start_year, to = end_tick, by = tick_step)
-    chart_tick_text <- as.character(chart_tick_vals + primary_p_yr)
+    chart_tick_vals <- seq(from = min(all_years_uniq), to = max(all_years_uniq), by = tick_step)
 
     p %>%
       plotly::layout(
         xaxis = list(
-          title = list(text = "Projection Year", font = list(size = 12)),
+          title = list(text = "Year", font = list(size = 12)),
           tickmode = "array",
           tickvals = chart_tick_vals,
-          ticktext = chart_tick_text,
+          ticktext = as.character(chart_tick_vals),
           automargin = TRUE,
-          showgrid = FALSE,
-          zeroline = FALSE,
-          showspikes = FALSE,
-          hoverformat = " ",
-          unifiedhovertitle = list(text = "")
+          showgrid = TRUE,
+          gridcolor = "rgba(0,0,0,0.06)",
+          zeroline = FALSE
         ),
         yaxis = list(
           title = list(text = y_title, font = list(size = 12)),
           showgrid = TRUE,
           gridcolor = "rgba(0,0,0,0.08)",
-          gridwidth = 1,
           zeroline = TRUE,
           zerolinecolor = "rgba(0,0,0,0.15)"
         ),
@@ -12107,7 +15048,7 @@ map_render_ids <- c("mapc", "map_ghg", "map_all")
           bordercolor = "rgba(0,0,0,0.1)",
           borderwidth = 1
         ),
-        margin = list(t = 10, r = 15, l = 60, b = 45)
+        margin = list(t = 15, r = 20, l = 65, b = 50)
       ) %>%
       plotly::config(
         displayModeBar = "hover",
@@ -12126,10 +15067,10 @@ map_render_ids <- c("mapc", "map_ghg", "map_all")
     em_type <- input$projection_summary_emission_type %||% "net"
     if (!(em_type %in% c("net", "positive", "negative"))) em_type <- "net"
 
-    baseline_emissions <- baseline_emission_data() %||% v$abacus_baseline$emission
+    baseline_emissions <- baseline_emission_data() %||% (if (!is.null(v$abacus_baseline)) v$abacus_baseline$emission else NULL)
     if (is.null(baseline_emissions) && !is.null(v$abacus_data)) {
-      v$abacus_baseline <- tryCatch(calculate_abacus_emission(v$abacus_data), error = function(e) NULL)
-      baseline_emissions <- if (!is.null(v$abacus_baseline)) v$abacus_baseline$emission else NULL
+      calc_bl <- tryCatch(calculate_abacus_emission(v$abacus_data), error = function(e) NULL)
+      baseline_emissions <- if (!is.null(calc_bl)) calc_bl$emission else NULL
     }
     baseline_iter_df <- extract_iteration_emission(baseline_emissions, em_type)
     if (is.null(baseline_iter_df) || nrow(baseline_iter_df) == 0) return(NULL)
@@ -12184,13 +15125,13 @@ map_render_ids <- c("mapc", "map_ghg", "map_all")
     bl_cum <- cumulate(baseline_iter_df, bl_years)
     sc_cat <- scenario_catalog()
     if (length(sc_cat) == 0 && !is.null(v$scenario_list) && length(v$scenario_list) > 0) {
-      sc_cat <- v$scenario_list
+      sc_cat <- lapply(v$scenario_list, function(x) x$abacus_scenario$scenario)
     }
     cur_sc_idx <- suppressWarnings(as.integer(selected_scenario_index()))
 
     # Determine maximum iteration across baseline and all scenarios
     sc_max_iters <- vapply(seq_along(sc_cat), function(i) {
-      sc_item_i <- (if (exists("scenario_overrides", mode = "function")) scenario_overrides()[[as.character(i)]] else NULL) %||% sc_cat[[i]]
+      sc_item_i <- get_scenario_by_index(i) %||% sc_cat[[i]]
       as.integer(sc_item_i$n_iteration %||% 4L)
     }, integer(1))
     max_it <- max(c(bl_cum$iteration, sc_max_iters, 4L), na.rm = TRUE)
@@ -12199,7 +15140,7 @@ map_render_ids <- c("mapc", "map_ghg", "map_all")
 
     # Gather start years across all scenarios to anchor global scope
     all_sc_start_years <- unlist(lapply(seq_along(sc_cat), function(i) {
-      sc_item_i <- (if (exists("scenario_overrides", mode = "function")) scenario_overrides()[[as.character(i)]] else NULL) %||% sc_cat[[i]]
+      sc_item_i <- get_scenario_by_index(i) %||% sc_cat[[i]]
       sc_ab_i <- sc_item_i$abacus_data %||%
         (if (!is.null(v$scenario_list) && i <= length(v$scenario_list)) v$scenario_list[[i]]$abacus_scenario$scenario$abacus_data else NULL) %||%
         v$abacus_data
@@ -12211,7 +15152,8 @@ map_render_ids <- c("mapc", "map_ghg", "map_all")
 
     out_df <- data.frame(
       Iteration = all_iters,
-      Year = global_start_year + all_iters * bl_p_yr,
+      Period = paste0(global_start_year + all_iters * bl_p_yr, "\u2013", global_start_year + (all_iters + 1L) * bl_p_yr),
+      Year = global_start_year + (all_iters + 1L) * bl_p_yr,
       stringsAsFactors = FALSE
     )
 
@@ -12220,7 +15162,7 @@ map_render_ids <- c("mapc", "map_ghg", "map_all")
     out_df[[ref_col]] <- ifelse(!is.na(idx_ref), round(bl_cum$cum_emission_kt[idx_ref], 2), NA_real_)
 
     for (i in seq_along(sc_cat)) {
-      sc_item <- (if (exists("scenario_overrides", mode = "function")) scenario_overrides()[[as.character(i)]] else NULL) %||% sc_cat[[i]]
+      sc_item <- get_scenario_by_index(i) %||% sc_cat[[i]]
       sc_label <- sc_item$label %||% paste("Scenario", sc_item$id %||% i)
       safe_label <- gsub("[^a-zA-Z0-9_]+", "_", sc_label)
       col_base <- paste0(safe_label, "_Baseline", type_suffix, "_kt_CO2e")
@@ -12247,12 +15189,6 @@ map_render_ids <- c("mapc", "map_ghg", "map_all")
         sc_base_calc <- tryCatch(calculate_abacus_emission(sc_ab, n_iteration = sc_n), error = function(e) NULL)
         if (!is.null(sc_base_calc)) {
           sc_base_obj <- sc_base_calc
-          if (!is.null(v$scenario_list) && i <= length(v$scenario_list)) {
-            if (is.null(v$scenario_list[[i]]$abacus_scenario)) {
-              v$scenario_list[[i]]$abacus_scenario <- list(scenario = sc_item)
-            }
-            v$scenario_list[[i]]$abacus_scenario$baseline_emission <- sc_base_calc
-          }
         }
       }
       sc_base_iter_df <- extract_iteration_emission(sc_base_obj, em_type)
@@ -12276,12 +15212,6 @@ map_render_ids <- c("mapc", "map_ghg", "map_all")
           sc_proj_calc <- tryCatch(calculate_abacus_emission(sc_ab, scenario_tpm = sc_tpm, n_iteration = sc_n), error = function(e) NULL)
           if (!is.null(sc_proj_calc)) {
             sc_em_obj <- sc_proj_calc
-            if (!is.null(v$scenario_list) && i <= length(v$scenario_list)) {
-              if (is.null(v$scenario_list[[i]]$abacus_scenario)) {
-                v$scenario_list[[i]]$abacus_scenario <- list(scenario = sc_item)
-              }
-              v$scenario_list[[i]]$abacus_scenario$emission <- sc_proj_calc
-            }
           }
         }
       }
@@ -12382,7 +15312,7 @@ map_render_ids <- c("mapc", "map_ghg", "map_all")
 
     sc_cat <- scenario_catalog()
     if (length(sc_cat) == 0 && !is.null(v$scenario_list) && length(v$scenario_list) > 0) {
-      sc_cat <- v$scenario_list
+      sc_cat <- lapply(v$scenario_list, function(x) x$abacus_scenario$scenario)
     }
     if (length(sc_cat) == 0) return(NULL)
 
@@ -12441,7 +15371,7 @@ map_render_ids <- c("mapc", "map_ghg", "map_all")
     }
 
     cards <- lapply(seq_along(sc_cat), function(i) {
-      sc_item  <- (if (exists("scenario_overrides", mode = "function")) scenario_overrides()[[as.character(i)]] else NULL) %||% sc_cat[[i]]
+      sc_item  <- get_scenario_by_index(i) %||% sc_cat[[i]]
       sc_label <- sc_item$label %||% paste("Scenario", sc_item$id %||% i)
       safe_lbl <- gsub("[^a-zA-Z0-9_]+", "_", sc_label)
       col_b    <- paste0(safe_lbl, "_Baseline", type_suffix, "_kt_CO2e")
@@ -12552,19 +15482,13 @@ map_render_ids <- c("mapc", "map_ghg", "map_all")
       )
 
       # Resolve full scenario object for settings info
-      sc_obj <- if (!is.null(sc_item$abacus_scenario$scenario)) {
-        sc_item$abacus_scenario$scenario
-      } else if (!is.null(v$scenario_list) && i <= length(v$scenario_list) && !is.null(v$scenario_list[[i]]$abacus_scenario$scenario)) {
-        v$scenario_list[[i]]$abacus_scenario$scenario
-      } else {
-        sc_item
-      }
+      sc_obj <- sc_item
 
       # 1. Baseline period (reference period)
-      p_base_str <- sc_obj$period %||% sc_item$period %||% ""
+      p_base_str <- sc_obj$period %||% ""
       if (!nzchar(p_base_str)) {
-        m1 <- sc_obj$map1_year %||% sc_item$map1_year %||% v$map1_year
-        m2 <- sc_obj$map2_year %||% sc_item$map2_year %||% v$map2_year
+        m1 <- sc_obj$map1_year %||% v$map1_year
+        m2 <- sc_obj$map2_year %||% v$map2_year
         if (!is.null(m1) && !is.null(m2)) {
           p_base_str <- format_period_with_length(m1, m2)
         } else {
@@ -12575,9 +15499,9 @@ map_render_ids <- c("mapc", "map_ghg", "map_all")
       }
 
       # 2. Zonation
-      z_str <- sc_obj$zonation %||% sc_item$zonation %||% ""
+      z_str <- sc_obj$zonation %||% ""
       if (!nzchar(z_str)) {
-        zm <- sc_obj$zone_maps %||% sc_obj$zone_map %||% sc_item$zone_maps %||% sc_item$zone_map
+        zm <- sc_obj$zone_maps %||% sc_obj$zone_map
         valid_zm <- if (!is.null(zm)) setdiff(zm, "none") else character(0)
         if (length(valid_zm) > 0) {
           zc <- tryCatch(get_scenario_zone_choices(), error = function(e) character(0))
@@ -12592,11 +15516,11 @@ map_render_ids <- c("mapc", "map_ghg", "map_all")
       }
 
       # 3. Iterations
-      iters <- sc_obj$n_iteration %||% sc_item$n_iteration %||% sc_n %||% 4L
+      iters <- sc_obj$n_iteration %||% sc_n %||% 4L
       iter_str <- paste0(iters, " periods")
 
       # 4. Flux emission sources
-      fluxes <- sc_obj$flux_sources %||% sc_item$flux_sources
+      fluxes <- sc_obj$flux_sources
       flux_ui <- if (!is.null(fluxes) && length(fluxes) > 0) {
         tags$div(
           class = "d-flex flex-wrap gap-1 justify-content-end",
@@ -12609,7 +15533,7 @@ map_render_ids <- c("mapc", "map_ghg", "map_all")
       }
 
       # 5. Description
-      desc <- trimws(sc_obj$description %||% sc_item$desc %||% sc_item$description %||% "")
+      desc <- trimws(sc_obj$description %||% sc_obj$desc %||% "")
 
       tags$div(
         class = "flex-fill",
@@ -12705,9 +15629,9 @@ map_render_ids <- c("mapc", "map_ghg", "map_all")
   })
 
   output$emission_offset <- renderText({
-    bl_sum <- emission_val$bl_sum
-    if (is.null(bl_sum) || is.na(bl_sum) || bl_sum == 0) return("")
-    margin <- (emission_val$sc_sum - bl_sum) / abs(bl_sum)
+    st <- emission_deviation_status()
+    if (!isTRUE(st$valid) || is.null(st$bl_sum) || is.na(st$bl_sum) || st$bl_sum == 0) return("")
+    margin <- st$margin
     if (is.na(margin)) return("")
     t <- f_percent(margin)
     if (margin > 0) paste0("+", t) else t
@@ -12719,8 +15643,26 @@ map_render_ids <- c("mapc", "map_ghg", "map_all")
   ## Status is derived once here so the full-width header (title + flag) and the
   ## summary box below it can never disagree.
   emission_deviation_status <- function() {
-    bl_sum <- emission_val$bl_sum
-    sc_sum <- emission_val$sc_sum
+    cur_em <- current_scenario_emissions()
+    if (!is.null(cur_em) && !is.null(cur_em$iteration_emission) && !is.null(cur_em$baseline_iteration_emission)) {
+      bl_df <- cur_em$baseline_iteration_emission
+      sc_df <- cur_em$iteration_emission
+      if (nrow(bl_df) > 0 && nrow(sc_df) > 0) {
+        if (0 %in% sc_df$iteration && 0 %in% bl_df$iteration) {
+          sc_df$emission[sc_df$iteration == 0] <- bl_df$emission[bl_df$iteration == 0][1]
+        }
+        bl_df <- bl_df[order(bl_df$iteration), , drop = FALSE]
+        sc_df <- sc_df[order(sc_df$iteration), , drop = FALSE]
+        bl_sum <- tail(cumsum(bl_df$emission), 1) / 1e3
+        sc_sum <- tail(cumsum(sc_df$emission), 1) / 1e3
+      } else {
+        bl_sum <- emission_val$bl_sum
+        sc_sum <- emission_val$sc_sum
+      }
+    } else {
+      bl_sum <- emission_val$bl_sum
+      sc_sum <- emission_val$sc_sum
+    }
 
     valid <- !is.null(bl_sum) && !is.null(sc_sum) &&
       is.finite(bl_sum) && is.finite(sc_sum) && bl_sum != 0
@@ -12945,6 +15887,7 @@ map_render_ids <- c("mapc", "map_ghg", "map_all")
   ### INPUT OUTPUT FILE #############################
 
   observeEvent(input$btn_options, {
+    has_maps <- !is.null(v$map_catalog) && length(v$map_catalog) > 0
     showModal(modalDialog(
       title = tagList(icon("gear"), " Project Options & Data"),
       size = "m",
@@ -12981,7 +15924,25 @@ map_render_ids <- c("mapc", "map_ghg", "map_all")
             "Download all current project data, uploaded maps, parameter tables, and projections into a standalone .zip package."
           ),
           uiOutput("download_project_btn_ui")
-        )
+        ),
+        if (has_maps) {
+          tags$div(
+            class = "card p-3 border shadow-sm",
+            tags$div(
+              class = "d-flex align-items-center gap-2 mb-1 fw-bold text-secondary",
+              icon("layer-group"), " Import Peat Map as Zonation"
+            ),
+            tags$p(
+              class = "text-muted small mb-2",
+              "Crop and import the Global Peat Map (GPM 2022) to the current study area footprint as a zonation layer (Class 1: Peat, Class 2: Peat mixture, Class 3: Mineral soil)."
+            ),
+            actionButton(
+              "import_peat_map_btn_options",
+              label = tagList(icon("layer-group"), " Import Peat Map as Zonation"),
+              class = "btn-sm btn-outline-secondary w-100"
+            )
+          )
+        }
       )
     ))
   })
@@ -13036,29 +15997,34 @@ map_render_ids <- c("mapc", "map_ghg", "map_all")
     source_dir <- normalizePath(source_dir, winslash = '/', mustWork = TRUE)
     if (file.exists(zipfile)) unlink(zipfile)
 
-    # 1. Try Windows built-in tar
-    tar_bin <- Sys.which('tar')
-    if (nzchar(tar_bin)) {
-      cmd <- paste('tar -a -c -f', shQuote(zipfile), '-C', shQuote(source_dir), '.')
-      res <- tryCatch(system(cmd, ignore.stdout = TRUE, ignore.stderr = TRUE), error = function(e) 1)
-      if (res == 0 && file.exists(zipfile) && file.size(zipfile) > 0) return(TRUE)
+    files_to_zip <- list.files(source_dir, all.files = FALSE, recursive = TRUE)
+    if (length(files_to_zip) == 0L) return(FALSE)
+
+    # 1. Primary: Use 'zip' package (standard, fast C-based PKZIP archive, 100% Windows Explorer compatible)
+    if (requireNamespace("zip", quietly = TRUE)) {
+      res <- tryCatch({
+        zip::zip(zipfile = zipfile, files = files_to_zip, root = source_dir)
+        0L
+      }, error = function(e) 1L)
+      if (res == 0L && file.exists(zipfile) && file.size(zipfile) > 0) return(TRUE)
     }
 
-    # 2. Try PowerShell Compress-Archive
-    ps_cmd <- sprintf(
-      'powershell -NoProfile -Command "Compress-Archive -Path \'%s/*\' -DestinationPath \'%s\' -Force"',
-      gsub('/', '\\\\', source_dir),
-      gsub('/', '\\\\', zipfile)
-    )
-    res <- tryCatch(system(ps_cmd, ignore.stdout = TRUE, ignore.stderr = TRUE), error = function(e) 1)
-    if (res == 0 && file.exists(zipfile) && file.size(zipfile) > 0) return(TRUE)
+    # 2. Fallback: PowerShell Compress-Archive (native Windows utility, fully Windows Explorer compatible)
+    if (.Platform$OS.type == "windows") {
+      ps_cmd <- sprintf(
+        'powershell -NoProfile -Command "Compress-Archive -Path \'%s/*\' -DestinationPath \'%s\' -Force"',
+        gsub('/', '\\\\', source_dir),
+        gsub('/', '\\\\', zipfile)
+      )
+      res <- tryCatch(system(ps_cmd, ignore.stdout = TRUE, ignore.stderr = TRUE), error = function(e) 1L)
+      if (res == 0L && file.exists(zipfile) && file.size(zipfile) > 0) return(TRUE)
+    }
 
-    # 3. Fallback to utils::zip
+    # 3. Fallback: utils::zip
     old_wd <- getwd()
     setwd(source_dir)
     on.exit(setwd(old_wd), add = TRUE)
-    files_to_zip <- list.files('.', all.files = FALSE, recursive = TRUE)
-    res <- tryCatch(utils::zip(zipfile, files = files_to_zip), error = function(e) 1)
+    res <- tryCatch(utils::zip(zipfile, files = files_to_zip), error = function(e) 1L)
     file.exists(zipfile) && file.size(zipfile) > 0
   }
 
@@ -13091,7 +16057,7 @@ map_render_ids <- c("mapc", "map_ghg", "map_all")
 
   download_all_data_handler <- downloadHandler(
     filename = function() {
-      paste0("redd_abacus_project_", format(Sys.Date(), "%Y%m%d"), ".zip")
+      paste0("redd_abacus_project_", format(Sys.time(), "%Y%m%d_%H%M%S"), ".zip")
     },
     content = function(file) {
       export_dir <- file.path(tempdir(), paste0("export_", as.integer(Sys.time())))
@@ -13155,6 +16121,7 @@ map_render_ids <- c("mapc", "map_ghg", "map_all")
         lc_list_df              = v$lc_list_df,
         cstock_list             = v$cstock_list,
         npv_list                = v$npv_list,
+        conversion_cost_matrix  = v$conversion_cost_matrix,
         zone_list_df            = v$zone_list_df,
         zone_legends            = v$zone_legends,
         zone_palette_sets       = v$zone_palette_sets,
@@ -13212,6 +16179,9 @@ map_render_ids <- c("mapc", "map_ghg", "map_all")
       }
       if (!is.null(v$npv_list) && nrow(v$npv_list) > 0) {
         write.csv(v$npv_list, file.path(export_dir, "npv.csv"), row.names = FALSE, na = "")
+      }
+      if (!is.null(v$conversion_cost_matrix) && is.matrix(v$conversion_cost_matrix)) {
+        write.csv(as.data.frame(v$conversion_cost_matrix), file.path(export_dir, "conversion_cost_matrix.csv"), row.names = TRUE, na = "")
       }
       if (!is.null(v$zone_list_df) && nrow(v$zone_list_df) > 0) {
         write.csv(v$zone_list_df, file.path(export_dir, "zonation.csv"), row.names = FALSE, na = "")
@@ -13272,6 +16242,14 @@ map_render_ids <- c("mapc", "map_ghg", "map_all")
       return()
     }
 
+    restore_in_progress <- TRUE
+    v$is_restoring_project <- TRUE
+    on.exit({
+      if (restore_in_progress) {
+        v$is_restoring_project <- FALSE
+      }
+    }, add = TRUE)
+
     withProgress(message = 'Uploading project data', value = 0, {
       incProgress(0.1, detail = "Extracting archive...")
       data_dir <- file.path(tempdir(), paste0("upload_", as.integer(Sys.time())))
@@ -13317,6 +16295,17 @@ map_render_ids <- c("mapc", "map_ghg", "map_all")
               }, error = function(e) NULL)
             }
           }
+          v$conversion_cost_matrix <- proj_state$conversion_cost_matrix
+          if (is.null(v$conversion_cost_matrix)) {
+            conv_f <- file.path(data_dir, "conversion_cost_matrix.csv")
+            if (file.exists(conv_f)) {
+              tryCatch({
+                cmat <- as.matrix(read.csv(conv_f, row.names = 1, check.names = FALSE))
+                mode(cmat) <- "numeric"
+                v$conversion_cost_matrix <- cmat
+              }, error = function(e) NULL)
+            }
+          }
           v$zone_list_df      <- proj_state$zone_list_df
           v$zone_legends      <- proj_state$zone_legends %||% list()
           v$zone_palette_sets <- proj_state$zone_palette_sets %||% list()
@@ -13335,16 +16324,22 @@ map_render_ids <- c("mapc", "map_ghg", "map_all")
           incProgress(0.5, detail = "Restoring maps & cards...")
           removeUI(selector = "#uploaded_cards_container > *", multiple = TRUE, immediate = TRUE)
 
+          registered_remove_handlers <<- character(0)
+          registered_zone_handlers <<- character(0)
+
           if (!is.null(proj_state$map_catalog) && length(proj_state$map_catalog) > 0) {
+            cards_ui <- lapply(names(proj_state$map_catalog), function(rec_id) {
+              rec <- proj_state$map_catalog[[rec_id]]
+              build_map_card_ui(rec)
+            })
+            insertUI(
+              selector = "#uploaded_cards_container",
+              where = "beforeEnd",
+              ui = tagList(cards_ui),
+              immediate = TRUE
+            )
             for (rec_id in names(proj_state$map_catalog)) {
               rec <- proj_state$map_catalog[[rec_id]]
-              card_ui <- build_map_card_ui(rec)
-              insertUI(
-                selector = "#uploaded_cards_container",
-                where = "beforeEnd",
-                ui = card_ui,
-                immediate = TRUE
-              )
               register_map_remove_handler(rec_id)
               register_map_preview(rec_id)
               if (identical(rec$type, "Zonation map")) {
@@ -13352,26 +16347,37 @@ map_render_ids <- c("mapc", "map_ghg", "map_all")
               }
             }
           }
+          # 5. Restore selected maps (re-link from map_catalog or fall back to stored raster)
+          m1_id <- proj_state$map1_id
+          m2_id <- proj_state$map2_id
+          mz_id <- proj_state$mapz_id
+          if (!is.null(m1_id) && nzchar(m1_id)) {
+            v$matrix_map1_id <- m1_id
+            matrix_map1_sent <<- m1_id
+          }
+          if (!is.null(m2_id) && nzchar(m2_id)) {
+            v$matrix_map2_id <- m2_id
+            matrix_map2_sent <<- m2_id
+            matrix_map2_user_set <<- TRUE
+          }
+          v$restore_matrix_selection <- TRUE
+
           v$map_catalog <- proj_state$map_catalog %||% list()
           v$next_map_id <- proj_state$next_map_id %||% (length(v$map_catalog) + 1L)
           v$map_catalog_version <- (v$map_catalog_version %||% 0L) + 1L
 
-          # 5. Restore selected maps (re-link from map_catalog or fall back to stored raster)
-          m1_id <- proj_state$map1_id
           if (!is.null(m1_id) && nzchar(m1_id) && !is.null(v$map_catalog[[m1_id]])) {
             v$map1_stars <- v$map_catalog[[m1_id]]$stars
           } else {
             v$map1_stars <- proj_state$map1_stars
           }
 
-          m2_id <- proj_state$map2_id
           if (!is.null(m2_id) && nzchar(m2_id) && !is.null(v$map_catalog[[m2_id]])) {
             v$map2_stars <- v$map_catalog[[m2_id]]$stars
           } else {
             v$map2_stars <- proj_state$map2_stars
           }
 
-          mz_id <- proj_state$mapz_id
           if (!is.null(mz_id) && nzchar(mz_id) && !is.null(v$map_catalog[[mz_id]])) {
             v$mapz_stars <- v$map_catalog[[mz_id]]$stars
           } else {
@@ -13436,18 +16442,45 @@ map_render_ids <- c("mapc", "map_ghg", "map_all")
           if (!is.null(v$study_area_boundary) && is.null(v$geo_location)) {
             update_study_area_location(v$study_area_boundary)
           }
-          if (length(sc_cat) > 0) {
-            choices <- setNames(
-              as.character(seq_along(sc_cat)),
-              vapply(sc_cat, function(s) s$label %||% paste("Scenario", s$id), character(1))
-            )
-            update_toolbar_input_select("sel_scenario", choices = choices, selected = sel_idx)
-          } else {
-            update_toolbar_input_select("sel_scenario", choices = c("(No scenarios)" = ""), selected = "")
-          }
+          tryCatch({
+            if (length(sc_cat) > 0) {
+              choices <- setNames(
+                as.character(seq_along(sc_cat)),
+                vapply(sc_cat, function(s) s$label %||% paste("Scenario", s$id), character(1))
+              )
+              update_toolbar_input_select("sel_scenario", choices = choices, selected = sel_idx)
+              updateSelectInput(session, "sel_scenario", choices = choices, selected = sel_idx)
+            } else {
+              update_toolbar_input_select("sel_scenario", choices = c("(No scenarios)" = ""), selected = "")
+              updateSelectInput(session, "sel_scenario", choices = c("(No scenarios)" = ""), selected = "")
+            }
+            if (!is.null(m1_id) && nzchar(m1_id)) {
+              v$matrix_map1_id <- m1_id
+              updateSelectizeInput(session, "abacost_map1", selected = m1_id)
+              updateSelectizeInput(session, "analysis_map1", selected = m1_id)
+              updateSelectizeInput(session, "matrix_map1", selected = m1_id)
+            }
+            if (!is.null(m2_id) && nzchar(m2_id)) {
+              v$matrix_map2_id <- m2_id
+              updateSelectizeInput(session, "abacost_map2", selected = m2_id)
+              updateSelectizeInput(session, "analysis_map2", selected = m2_id)
+              updateSelectizeInput(session, "matrix_map2", selected = m2_id)
+              matrix_map2_user_set <<- TRUE
+            }
+            if (!is.null(mz_id) && nzchar(mz_id)) {
+              updateSelectInput(session, "analysis_zone_map", selected = mz_id)
+              updateSelectizeInput(session, "abacost_zone_map", selected = mz_id)
+            }
+          }, error = function(e) NULL)
 
           incProgress(1.0, detail = "Done!")
           showNotification("Project data and parameters successfully restored!", type = "message")
+          restore_in_progress <- FALSE
+          session$onFlushed(function() {
+            session$onFlushed(function() {
+              v$is_restoring_project <- FALSE
+            }, once = TRUE)
+          }, once = TRUE)
           return()
         }
       }
@@ -13480,6 +16513,17 @@ map_render_ids <- c("mapc", "map_ghg", "map_all")
             if (all(c("lc_id", "npv") %in% colnames(df_npv))) {
               v$npv_list <- df_npv[c("lc_id", "npv")]
             }
+          }, error = function(e) NULL)
+        }
+      }
+
+      if (is.null(v$conversion_cost_matrix)) {
+        conv_f <- file.path(data_dir, "conversion_cost_matrix.csv")
+        if (file.exists(conv_f)) {
+          tryCatch({
+            cmat <- as.matrix(read.csv(conv_f, row.names = 1, check.names = FALSE))
+            mode(cmat) <- "numeric"
+            v$conversion_cost_matrix <- cmat
           }, error = function(e) NULL)
         }
       }
@@ -13599,6 +16643,11 @@ map_render_ids <- c("mapc", "map_ghg", "map_all")
 
       incProgress(1.0, detail = "Done!")
       showNotification("Data and parameters successfully uploaded!", type = "message")
+      session$onFlushed(function() {
+        session$onFlushed(function() {
+          v$is_restoring_project <- FALSE
+        }, once = TRUE)
+      }, once = TRUE)
     })
   }
 

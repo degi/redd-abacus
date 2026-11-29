@@ -1,0 +1,44 @@
+title: REDD-Abacus 2
+author:
+  name: Degi Harja Asmara
+  email: degi.ecomodels@gmail.com
+
+description: >
+  User documentation for REDD-Abacus 2, a Shiny application for land-cover
+  change analysis, greenhouse-gas emissions, projections, and economic trade-offs.
+
+url: "https://degi.github.io"
+baseurl: "/redd-abacus"
+
+include:
+  - files
+
+theme: minima
+
+sass:
+  quiet_deps: true
+  silence_deprecations: [import]
+
+minima:
+  skin: classic
+  nav_pages:
+    - about.md
+    - manual.md
+    - background.md
+    - references.md
+    - appendix.md
+  show_excerpts: false
+  social_links:
+    - title: REDD-Abacus repository on GitHub
+      icon: github
+      url: "https://github.com/degi/redd-abacus"
+    - title: Google Scholar
+      icon: google-scholar
+      url: "https://scholar.google.co.id/citations?user=rSiPIssAAAAJ"
+    - title: LinkedIn
+      icon: linkedin
+      url: "https://www.linkedin.com/in/degi-harja-asmara-6545baa2/"
+    - title: YouTube
+      icon: youtube
+      url: "https://www.youtube.com/@DegiHarja"
+  hide_site_feed_link: true

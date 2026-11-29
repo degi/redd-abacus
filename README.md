@@ -72,6 +72,12 @@ Originally developed as **REDD-Abacus SP** by the **World Agroforestry Centre (I
 ### 4. Economic Trade-Off Module (Opportunity Costs)
 - **Net Present Value (NPV)**: Assess the lifecycle profitability of each land use system ($\$/\text{ha}$) using discounted cash flows under private or social accounting stances.
 - **Abatement Cost Curve**: Construct empirical, bottom-up marginal abatement cost curves (Opportunity Cost Curves). Land transitions are sorted by cost per unit emission avoided ($\$/\text{t CO}_2\text{e}$) against cumulative emissions reduced, identifying "win-win" options (negative opportunity costs) and evaluating financial viability against carbon price cutoffs.
+  - Emission intensity $I_{i,j}$ integrates both biomass carbon stock changes and non-biomass GHG flux emissions:
+    $$I_{i,j} = (C_i - C_j) \times \frac{44}{12} + \left( \frac{F_i + F_j}{2} \right) \times T \quad (\text{t CO}_2\text{e / ha})$$
+  - The opportunity cost (abatement cost) per unit of avoided emission is:
+    $$\text{Abatement Cost}_{i,j} = \frac{\Delta \text{NPV}_{i,j}}{I_{i,j}} = \frac{\text{NPV}_j - \text{NPV}_i + \text{NPV}_{\text{conversion}}}{I_{i,j}} \quad (\$/\text{t CO}_2\text{e})$$
+  - Total emission volume per transition (bar width on the $x$-axis):
+    $$E_{i,j} = A_{i,j} \times I_{i,j} \quad (\text{t CO}_2\text{e})$$
 
 ---
 

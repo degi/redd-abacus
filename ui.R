@@ -249,7 +249,22 @@ carbon_emission_first_row <- tagList(
               icon  = icon("rotate-left"),
               class = "btn-sm btn-light w-100 mb-2"
             ),
-            downloadButton("download_cstock_csv", "Download CSV", class = "btn-sm btn-outline-secondary w-100 mb-2"),
+            actionButton(
+              "cstock_apply_defaults_btn",
+              "Apply general reference defaults",
+              icon = icon("wand-magic-sparkles"),
+              class = "btn-sm btn-outline-primary w-100 mb-1"
+            ),
+            tags$small(
+              class = "text-muted d-block mb-2",
+              "Cross-region median proxies; only zero or unset values are filled."
+            ),
+            actionLink(
+              "cstock_view_defaults_link",
+              "View default lookup table",
+              icon = icon("arrow-up-right-from-square"),
+              class = "d-inline-flex align-items-center gap-1 small mb-2"
+            ),
             tags$hr(style = "margin: 6px 0;"),
             tags$strong("Import C-stock from CSV", style = "font-size: 0.85rem;"),
             tags$small(class = "text-muted d-block mb-1", "Columns: lc_id, c (tC ha⁻¹)"),
@@ -259,6 +274,7 @@ carbon_emission_first_row <- tagList(
               accept      = ".csv",
               buttonLabel = tagList(icon("upload"), " Import")
             ),
+            downloadButton("download_cstock_csv", "Download CSV", class = "btn-sm btn-outline-secondary w-100"),
             id        = "c_input_pop",
             placement = "bottom"
           ),
@@ -332,6 +348,7 @@ emission_factor_table_input <- carbon_emission_first_row
 
 #### LC MATRIX AND EMISSION MAP ####
 lc_changes_matrix_card <- card(
+  class = "mt-3",
   card_header(
     tags$div(
       class = "d-flex justify-content-between align-items-center w-100 matrix-header",
@@ -352,15 +369,13 @@ lc_changes_matrix_card <- card(
   ),
   full_screen = TRUE,
   card_body(
-    padding = 0,
+    padding = 16,
     div(
-      class = "bg_period",
-      style = "margin:20px;",
+      class = "bg_period mb-3 p-3 rounded",
       conditionalPanel(
         condition = "output.is_lc_list",
         div(
-          class = "d-flex align-items-center matrix-header-controls mb-3",
-          style = "margin-top:10px;",
+          class = "d-flex align-items-center matrix-header-controls mb-2 flex-wrap gap-2",
           span("Period:", class = "matrix-header-label"),
           shiny::selectizeInput(
             "matrix_map1",
@@ -383,7 +398,7 @@ lc_changes_matrix_card <- card(
       conditionalPanel(
         condition = "output.is_zone_available",
         div(
-          class = "d-flex align-items-center matrix-header-controls mb-3",
+          class = "d-flex align-items-center matrix-header-controls flex-wrap gap-2",
           span("Zonation maps:", class = "matrix-header-label"),
           ## Multi-select: several zonation maps can be overlaid on the same land
           ## cover pair at once. Clearing it removes the overlay entirely (and the
@@ -407,8 +422,12 @@ lc_changes_matrix_card <- card(
         )
       )
     ),
-    conditionalPanel(condition = "output.is_matrix_pair", scenario_editor_output("lc_changes_scenario", width = "100%", height = "560px")),
-    conditionalPanel(condition = "output.is_matrix_single", plotlyOutput("lc_area_bar", height = "420px"))
+    div(
+      class = "matrix-table-wrap",
+      style = "padding: 4px 0;",
+      conditionalPanel(condition = "output.is_matrix_pair", scenario_editor_output("lc_changes_scenario", width = "100%", height = "560px")),
+      conditionalPanel(condition = "output.is_matrix_single", plotlyOutput("lc_area_bar", height = "420px"))
+    )
   )
 )
 
@@ -541,7 +560,7 @@ other_emission_input <- layout_columns(
 #### COMBINED EMISSION SUMMARY ####
 ## Carbon stock-change plus GHG flux: period selector, combined intensity map,
 ## and a summary that adds the two sources.
-combined_emission_summary_input <- tagList(
+combined_emission_ui <- tagList(
   conditionalPanel(
     condition = "output.is_lc_list",
     div(
@@ -721,6 +740,7 @@ projection_panel_ui <- card_body(
     
     
     navset_card_tab(
+      id = "scenario_editor_tabs",
       nav_panel(
         "Scenario Editor",
         div(
@@ -833,76 +853,6 @@ projection_summary_ui <- card_body(
             uiOutput("projection_summary_emission_type_hint", inline = TRUE)
           )
         ),
-        tags$style(HTML("
-          #scenarios_emission_summary_plot .hoverlayer .hovertext text:first-of-type:not(:last-of-type),
-          #scenarios_emission_summary_plot .hoverlayer .hovertext .hover-title,
-          #scenarios_emission_summary_plot .hoverlayer .hovertext text.hover-title,
-          #scenarios_emission_summary_plot .hoverlayer .hovertext text.name,
-          #scenarios_emission_summary_plot .hoverlayer .hovertext text tspan:first-of-type:not(:last-of-type),
-          #scenarios_emission_summary_plot .hoverlayer .hovertext text tspan.line:first-of-type:not(:last-of-type),
-          #scenarios_emission_summary_plot .hoverlayer .axistext,
-          #scenarios_emission_summary_plot .hoverlayer .xhovertext,
-          #scenarios_emission_summary_plot .hoverlayer .yhovertext,
-          #scenarios_emission_summary_plot .hoverlayer .axistitle {
-            display: none !important;
-            opacity: 0 !important;
-            visibility: hidden !important;
-            font-size: 0 !important;
-            line-height: 0 !important;
-          }
-        ")),
-        tags$script(HTML("
-          (function() {
-            function cleanHover() {
-              var plot = document.getElementById('scenarios_emission_summary_plot');
-              if (!plot) return;
-              var hoverlayer = plot.querySelector('.hoverlayer');
-              if (!hoverlayer) return;
-
-              // Hide/clear any text or tspan inside hoverlayer that is an x-tick/header
-              // (does not contain ':' or 'CO' or '[', which all our trace lines have)
-              var allTexts = hoverlayer.querySelectorAll('text, tspan');
-              allTexts.forEach(function(el) {
-                if (el.children && el.children.length > 0) return;
-                var txt = el.textContent ? el.textContent.trim() : '';
-                if (!txt) return;
-                if (!txt.includes(':') && !txt.includes('CO') && !txt.includes('[')) {
-                  el.textContent = '';
-                  el.style.display = 'none';
-                  el.style.visibility = 'hidden';
-                  el.style.fontSize = '0px';
-                }
-              });
-
-              var ax = hoverlayer.querySelectorAll('.axistext, .xhovertext, .hover-title, .axistitle');
-              ax.forEach(function(el) {
-                el.style.display = 'none';
-                el.textContent = '';
-              });
-            }
-
-            var hoverObserver = null;
-            function initHoverObserver() {
-              var target = document.getElementById('scenarios_emission_summary_plot');
-              if (!target) return;
-              if (target._hoverObsAttached) return;
-              target._hoverObsAttached = true;
-              if (hoverObserver) hoverObserver.disconnect();
-              hoverObserver = new MutationObserver(cleanHover);
-              hoverObserver.observe(target, { childList: true, subtree: true, characterData: true });
-              target.addEventListener('mousemove', cleanHover, { passive: true });
-            }
-
-            $(document).on('shiny:value shiny:connected', function() {
-              setTimeout(initHoverObserver, 200);
-              setTimeout(initHoverObserver, 800);
-            });
-            $(document).ready(function() {
-              initHoverObserver();
-              setTimeout(initHoverObserver, 500);
-            });
-          })();
-        ")),
         plotlyOutput("scenarios_emission_summary_plot", height = "520px")
       )
     ),
@@ -946,11 +896,27 @@ npv_input_card <- card(
         ),
         title = "NPV Options",
         actionButton("npv_set_zero_btn", "Reset All to $0", icon = icon("rotate-left"), class = "btn-sm btn-light w-100 mb-2"),
-        downloadButton("download_npv_csv", "Download CSV", class = "btn-sm btn-outline-secondary w-100 mb-2"),
+        actionButton(
+          "npv_apply_defaults_btn",
+          "Apply general reference defaults",
+          icon = icon("wand-magic-sparkles"),
+          class = "btn-sm btn-outline-primary w-100 mb-1"
+        ),
+        tags$small(
+          class = "text-muted d-block mb-2",
+          "Broad global NPV proxies in US$ ha⁻¹; only zero or unset values are filled."
+        ),
+        actionLink(
+          "npv_view_defaults_link",
+          "View default lookup table",
+          icon = icon("arrow-up-right-from-square"),
+          class = "d-inline-flex align-items-center gap-1 small mb-2"
+        ),
         tags$hr(style = "margin: 6px 0;"),
         tags$strong("Import NPV from CSV", style = "font-size: 0.85rem;"),
         fileInput("upload_npv_csv", NULL, accept = ".csv", width = "100%",
                   buttonLabel = tagList(icon("upload"), " Import")),
+        downloadButton("download_npv_csv", "Download CSV", class = "btn-sm btn-outline-secondary w-100"),
         id        = "npv_menu_pop",
         placement = "bottom"
       ),
@@ -963,10 +929,62 @@ npv_input_card <- card(
   )
 )
 
+#### LAND CONVERSION COST-BENEFIT MATRIX UI ####
+conversion_matrix_card <- card(
+  id = "conversion_cost_card",
+  full_screen = TRUE,
+  card_header(
+    class = "bg_theme d-flex justify-content-between align-items-center",
+    div(
+      icon("arrow-right-arrow-left"),
+      span(style = "font-weight: 600; margin-left: 6px;", "Land Conversion Cost-Benefit ($ ha\u207b\u00b9)")
+    ),
+    toolbar(
+      popover(
+        trigger = toolbar_input_button(
+          id      = "conversion_menu_btn",
+          label   = "Options",
+          icon    = shiny::icon("ellipsis-vertical"),
+          tooltip = FALSE
+        ),
+        title = "Conversion Matrix Options",
+        actionButton("conversion_set_zero_btn", "Reset All to $0", icon = icon("rotate-left"), class = "btn-sm btn-light w-100 mb-2"),
+        downloadButton("download_conversion_csv", "Download CSV", class = "btn-sm btn-outline-secondary w-100 mb-2"),
+        tags$hr(style = "margin: 6px 0;"),
+        tags$strong("Import Matrix from CSV", style = "font-size: 0.85rem;"),
+        fileInput("upload_conversion_csv", NULL, accept = ".csv", width = "100%",
+                  buttonLabel = tagList(icon("upload"), " Import")),
+        id        = "conversion_menu_pop",
+        placement = "bottom"
+      ),
+      align = "right"
+    )
+  ),
+  card_body(
+    padding = 0,
+    tags$div(
+      style = "padding: 8px 12px 6px 12px; font-size: 0.82rem; color: #475569; background-color: #f8fafc; border-bottom: 1px solid #e2e8f0;",
+      icon("circle-info", class = "me-1 text-primary"),
+      "Enter one-time net revenue (+) or cost (\u2212) per hectare from land conversion (e.g. timber sales minus clearing costs). Added to NPV margin (NPV\u2082 \u2212 NPV\u2081) as total opportunity cost."
+    ),
+    excelOutput("conversion_matrix_table", height = "auto")
+  )
+)
+
+npv_tab_ui <- layout_columns(
+  col_widths = c(4, 8),
+  npv_input_card,
+  conversion_matrix_card
+)
+
 #### ECONOMIC TRADE-OFF UI ####
 economic_tradeoff_ui <- tagList(
   tags$script(HTML("
     function isNoZoneSelected() {
+      var isProj = $('input[name=abacost_emission_mode]:checked').val() === 'projected';
+      if (isProj) {
+        return $('#abacost_bar_color').is(':visible');
+      }
       var zone = $('#abacost_zone_map').val();
       return !zone || zone === '' || zone === 'No zonation map';
     }
@@ -1139,50 +1157,132 @@ economic_tradeoff_ui <- tagList(
       });
     }
   ")),
-  ## Two-column layout: the NPV input table on the left, and on the right the
-  ## period / zone selectors above the abatement cost curve.
-  layout_columns(
-    col_widths = c(4, 8),
-    npv_input_card,
-    div(
-      class = "abacost-right-col d-flex flex-column",
-      ## Period & zone selectors toolbar in colored banner box
+  div(
+    class = "abacost-right-col d-flex flex-column",
+    ## Toolbar container: controls on the left, standalone info box on the right
       div(
-        class = "matrix-header-controls bg_period mb-3",
+        class = "d-flex align-items-stretch gap-3 mb-3",
+        ## ── Control box (controls only) ──
         div(
-          class = "d-flex align-items-center flex-wrap gap-2",
-          span(
-            "Period:",
-            class = "matrix-header-label",
-            style = "margin-left: 0;"
+          class = "matrix-header-controls bg_period flex-grow-1 mb-0",
+          ## Row 1: Mode toggle
+          div(
+            class = "d-flex align-items-center mb-2 pb-1 border-bottom",
+            style = "border-color: rgba(255,255,255,0.25) !important;",
+            span("Mode:", class = "matrix-header-label", style = "margin-left: 0; margin-right: 8px; font-weight: 700;"),
+            shiny::radioButtons(
+              "abacost_emission_mode",
+              NULL,
+              choices  = c("Historical" = "historical", "Projected" = "projected"),
+              selected = "historical",
+              inline   = TRUE
+            )
           ),
-          shiny::selectizeInput(
-            "abacost_map1",
-            NULL,
-            NULL,
-            width = "140px",
-            options = list(placeholder = "Before map")
-          ),
-          span(icon("arrow-right-long"), class = "matrix-header-label"),
-          shiny::selectizeInput(
-            "abacost_map2",
-            NULL,
-            NULL,
-            width = "140px",
-            options = list(placeholder = "After map")
-          ),
-          span(
-            "Zone map:",
-            class = "matrix-header-label",
-            style = "margin-left: 12px;"
-          ),
-          shiny::selectizeInput(
-            "abacost_zone_map",
-            NULL,
-            choices = c("No zonation map" = ""),
-            width = "200px",
-            options = list(placeholder = "No zonation map")
+          ## Row 2: Mode-specific selectors
+          div(
+            ## ── Historical mode ──
+            shiny::conditionalPanel(
+              condition = "input.abacost_emission_mode === 'historical'",
+              div(
+                class = "d-flex align-items-center flex-wrap gap-3 py-1",
+                div(
+                  class = "d-flex align-items-center gap-1",
+                  span("Period:", class = "matrix-header-label", style = "margin-left: 0;"),
+                  shiny::selectizeInput(
+                    "abacost_map1",
+                    NULL,
+                    NULL,
+                    width = "140px",
+                    options = list(placeholder = "Before map")
+                  ),
+                  span(icon("arrow-right-long"), class = "matrix-header-label", style = "margin: 0 4px; font-size: 0.75rem; color: var(--aba-cream);"),
+                  shiny::selectizeInput(
+                    "abacost_map2",
+                    NULL,
+                    NULL,
+                    width = "140px",
+                    options = list(placeholder = "After map")
+                  )
+                ),
+                div(
+                  class = "d-flex align-items-center gap-1",
+                  span("Zone map:", class = "matrix-header-label"),
+                  shiny::selectizeInput(
+                    "abacost_zone_map",
+                    NULL,
+                    choices = c("No zonation map" = ""),
+                    width = "190px",
+                    options = list(placeholder = "No zonation map")
+                  )
+                ),
+                shiny::conditionalPanel(
+                  condition = "output.abacost_has_flux",
+                  div(
+                    class = "d-flex align-items-center gap-1",
+                    span("Flux sources:", class = "matrix-header-label"),
+                    shiny::selectizeInput(
+                      "abacost_flux_sources",
+                      label = NULL,
+                      choices = NULL,
+                      multiple = TRUE,
+                      width = "220px",
+                      options = list(placeholder = "No flux source selected", plugins = list("remove_button"))
+                    )
+                  )
+                )
+              )
+            ),
+            ## ── Projected mode ──
+            shiny::conditionalPanel(
+              condition = "input.abacost_emission_mode === 'projected'",
+              div(
+                class = "d-flex align-items-center flex-wrap gap-3 py-1",
+                div(
+                  class = "d-flex align-items-center gap-1",
+                  span("Scenario:", class = "matrix-header-label", style = "margin-left: 0;"),
+                  shiny::selectizeInput(
+                    "abacost_scenario_sel",
+                    NULL,
+                    choices  = c("Baseline" = "baseline"),
+                    width    = "160px",
+                    options  = list(placeholder = "Select scenario")
+                  )
+                ),
+                ## Popup dialog button for baseline settings (base period, iteration, and zone map)
+                shiny::conditionalPanel(
+                  condition = "input.abacost_scenario_sel === 'baseline'",
+                  actionButton(
+                    "abacost_open_base_settings",
+                    "Settings",
+                    icon = icon("sliders"),
+                    class = "btn-outline-light btn-sm",
+                    style = "border-color: rgba(255,255,255,0.4); font-size: 0.8rem; padding: 4px 10px;"
+                  )
+                ),
+                div(
+                  class = "d-flex align-items-center gap-1",
+                  span("Period:", class = "matrix-header-label"),
+                  shiny::selectizeInput(
+                    "abacost_proj_period",
+                    NULL,
+                    choices  = character(0),
+                    width    = "185px",
+                    options  = list(placeholder = "Select period")
+                  )
+                ),
+                shiny::conditionalPanel(
+                  condition = "input.abacost_scenario_sel !== 'baseline'",
+                  uiOutput("abacost_scenario_zone_info", inline = TRUE)
+                )
+              )
+            )
           )
+        ),
+        ## ── Standalone Summary Info Box (outside control box) ──
+        div(
+          class = "card flex-shrink-0 d-flex flex-column justify-content-center p-2 mb-0 shadow-sm border",
+          style = "width: 250px; background: #ffffff; border-radius: var(--aba-radius);",
+          uiOutput("abacost_summary_panel", style = "width: 100%;")
         )
       ),
       card(
@@ -1233,15 +1333,15 @@ economic_tradeoff_ui <- tagList(
               h5(class = "fw-bold mb-2", icon("sliders"), " Configuration"),
               checkboxInput("show_negatives", "Show Negative Emissions", value = FALSE),
               checkboxInput("show_reference", "Show Cost Threshold Line", value = TRUE),
-              numericInput("reference_cost", "Initial Threshold ($/Mg CO2-eq):", value = 0.005, step = 0.001),
+              numericInput("reference_cost", "Initial Threshold ($/tCO2):", value = 5, step = 0.001),
               selectInput("color_theme", "Color Theme:", choices = c("viridis", "rainbow", "turbo", "cool"), selected = "viridis"),
               selectInput("y_scale", "Y-Axis Scale:", choices = c("logarithmic", "linear", "square-root"), selected = "logarithmic"),
               conditionalPanel(
-                condition = "input.abacost_zone_map && input.abacost_zone_map != ''",
+                condition = "output.abacost_has_zone",
                 checkboxInput("show_legend", "Show Legend", value = TRUE)
               ),
               conditionalPanel(
-                condition = "!input.abacost_zone_map || input.abacost_zone_map == ''",
+                condition = "!output.abacost_has_zone",
                 tags$div(
                   class = "form-group shiny-input-container",
                   style = "margin-bottom: 15px;",
@@ -1278,49 +1378,24 @@ economic_tradeoff_ui <- tagList(
                   numericInput("annotation_font_size", "Annotation Balloon (px):", value = NA, min = 6, max = 28, step = 1),
                   numericInput("threshold_text_font_size", "Threshold Box (px):", value = NA, min = 6, max = 24, step = 1)
                 )
-              ),
-              hr(),
-              h5(class = "fw-bold mb-2", icon("download"), " Download Chart"),
-              actionButton("btn_download_png", "Download PNG", icon = icon("image"), class = "btn-primary", style = "width: 100%; margin-bottom: 8px;"),
-              actionButton("btn_download_svg", "Download SVG", icon = icon("file-code"), class = "btn-outline-secondary", style = "width: 100%; margin-bottom: 8px;"),
-              downloadButton("download_html", "Download HTML Widget", class = "btn-outline-primary", style = "width: 100%; margin-bottom: 8px;"),
-              downloadButton("download_abacost_csv_sb", "Download CSV", class = "btn-secondary", style = "width: 100%;")
+              )
             ),
             div(
-              class = "abacost-curve-plot",
-              style = "align-self: stretch; height: 100%; padding: 10px;",
-              abacostCurveOutput("curve", height = "560px")
+              class = "abacost-curve-plot d-flex flex-column flex-grow-1",
+              style = "align-self: stretch; height: 100%; min-height: 560px; padding: 10px;",
+              uiOutput("abacost_data_hint"),
+              abacostCurveOutput("curve", width = "100%", height = "100%")
             )
           )
         )
       )
     )
   )
-)
 
 
-npv_info_ui <- if (exists("economic_info_ui")) {
-  economic_info_ui
-} else {
-  card(
-    card_header(
-      span(style = "font-weight: 600; margin-left: 6px;", "About Net Present Value (NPV) & Economic Trade-Off")
-    ),
-    card_body(
-      p("Net Present Value (NPV) measures the profitability of each land use system over time, expressed in ", tags$strong("$/ha"), ". It discounts future streams of revenues and costs back to present-day value."),
-      tags$ul(
-        tags$li(tags$strong("Opportunity Cost:"), " When a high-carbon land cover (e.g., natural forest) is converted to an agricultural or commercial system, the trade-off is between the carbon emitted and the economic gain (NPV difference)."),
-        tags$li(tags$strong("Abatement Cost ($/tCO2e):"), " Calculated as the difference in NPV divided by the difference in time-averaged carbon stocks between land use systems."),
-        tags$li(tags$strong("Abatement Cost Curve:"), " Ranks land use transitions from lowest to highest cost per unit of emission reduction, helping identify cost-effective emissions reduction interventions.")
-      ),
-      hr(),
-      div(
-        class = "alert alert-info py-2 px-3 mb-0",
-        icon("lightbulb"),
-        " Edit the values directly in the spreadsheet table on the left. Values update reactively."
-      )
-    )
-  )
+# npv_info_ui alias for backwards compatibility
+if (exists("economic_info_ui")) {
+  npv_info_ui <- economic_info_ui
 }
 
 #### UI MAIN PAGE ####
@@ -1342,6 +1417,40 @@ ui <- page_navbar(
     header =
       tags$head(
         tags$link(rel = "shortcut icon", href = "favicon.ico"),
+        tags$script(
+          HTML(
+            "Shiny.addCustomMessageHandler('scrollToCarbonStockLookup', function(id) {
+              var attempts = 0;
+              var timer = window.setInterval(function() {
+                var target = document.getElementById(id);
+                attempts += 1;
+                if (target && target.getClientRects().length) {
+                  target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                  window.clearInterval(timer);
+                } else if (attempts >= 20) {
+                  window.clearInterval(timer);
+                }
+              }, 100);
+            });"
+          )
+        ),
+        tags$script(
+          HTML(
+            "Shiny.addCustomMessageHandler('scrollToNpvLookup', function(id) {
+              var attempts = 0;
+              var timer = window.setInterval(function() {
+                var target = document.getElementById(id);
+                attempts += 1;
+                if (target && target.getClientRects().length) {
+                  target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                  window.clearInterval(timer);
+                } else if (attempts >= 20) {
+                  window.clearInterval(timer);
+                }
+              }, 100);
+            });"
+          )
+        ),
         tags$script(src = "jexcel.js"),
         tags$link(rel = "stylesheet", href = "jexcel.css", type = "text/css"),
         tags$script(src = "jsuites.js"),
@@ -1473,6 +1582,121 @@ ui <- page_navbar(
               margin-bottom: 14px;
               padding-left: 2px;
             }
+            .main-subtabs-wrap > .card > .card-header > .nav-underline {
+              border-bottom: none !important;
+              margin: 0 !important;
+            }
+            .main-subtabs-wrap > .card > .card-header {
+              border-bottom: none !important;
+              padding-bottom: 0 !important;
+            }
+            .main-subtabs-wrap > .card > .card-header .nav-link {
+              padding-bottom: 0 !important;
+            }
+            .main-subtabs-wrap > .card > .tab-content > .tab-pane {
+              padding: 0 !important;
+            }
+            .main-subtabs-wrap > .card > .tab-content > .tab-pane > .card-body {
+              margin-top: 10px !important;
+              margin-bottom: 0 !important;
+            }
+            .main-subtabs-wrap:has(#projection_subtabs) > .card > .tab-content > .tab-pane[data-value='Intervention scenarios'] > .card-body,
+            .main-subtabs-wrap:has(#projection_subtabs) > .card > .tab-content > .tab-pane[data-value='Projection summary'] > .card-body {
+              margin-top: 0 !important;
+            }
+            .tab-pane[data-value='Land Cover'],
+            .tab-pane[data-value='Emission'] {
+              padding: 0 !important;
+              min-height: 0;
+              overflow: hidden;
+            }
+            .tab-pane[data-value='Land Cover'].active,
+            .tab-pane[data-value='Emission'].active {
+              display: flex;
+              flex-direction: column;
+            }
+            .tab-pane[data-value='Land Cover'] > .main-subtabs-wrap,
+            .tab-pane[data-value='Emission'] > .emission-subtabs-wrap {
+              display: flex;
+              flex: 1 1 auto;
+              min-height: 0;
+              overflow: hidden;
+            }
+            .tab-pane[data-value='Projection'],
+            .tab-pane[data-value='Economic Trade-Off'] {
+              padding: 0 !important;
+              min-height: 0;
+              overflow: hidden;
+            }
+            .tab-pane[data-value='Projection'].active,
+            .tab-pane[data-value='Economic Trade-Off'].active {
+              display: flex;
+              flex-direction: column;
+            }
+            .tab-pane[data-value='Projection'] > .main-subtabs-wrap,
+            .tab-pane[data-value='Economic Trade-Off'] > .main-subtabs-wrap {
+              display: flex;
+              flex: 1 1 auto;
+              min-height: 0;
+              overflow: hidden;
+            }
+            .main-subtabs-wrap > .card {
+              display: flex;
+              flex: 1 1 auto;
+              flex-direction: column;
+              height: 100%;
+              min-height: 0;
+              margin-bottom: 0 !important;
+              border: none !important;
+              overflow: hidden;
+            }
+            .main-subtabs-wrap > .card > .card-header {
+              flex: 0 0 auto;
+            }
+            .main-subtabs-wrap > .card > .tab-content {
+              flex: 1 1 auto;
+              min-height: 0;
+              overflow: hidden;
+            }
+            .main-subtabs-wrap > .card > .tab-content > .tab-pane.active {
+              flex: 1 1 auto;
+              min-height: 0;
+              overflow-x: hidden;
+              overflow-y: auto;
+            }
+            .emission-subtabs-wrap > .card > .tab-content > .tab-pane[data-value='emission_info'].active {
+              display: flex;
+              flex-direction: column;
+              overflow: hidden;
+            }
+            .emission-subtabs-wrap > .card > .tab-content > .tab-pane[data-value='emission_info'] > .card-body {
+              display: flex;
+              flex: 1 1 auto;
+              flex-direction: column;
+              min-height: 0;
+              overflow: hidden;
+            }
+            .emission-subtabs-wrap .card:has(> .card-header > #emission_info_subtabs) {
+              display: flex;
+              flex: 1 1 auto;
+              flex-direction: column;
+              height: 100%;
+              min-height: 0;
+              overflow: hidden;
+            }
+            .emission-subtabs-wrap .card:has(> .card-header > #emission_info_subtabs) > .card-header {
+              flex: 0 0 auto;
+            }
+            .emission-subtabs-wrap .card:has(> .card-header > #emission_info_subtabs) > .tab-content {
+              flex: 1 1 auto;
+              min-height: 0;
+              overflow: hidden;
+            }
+            .emission-subtabs-wrap .card:has(> .card-header > #emission_info_subtabs) > .tab-content > .tab-pane.active {
+              min-height: 0;
+              overflow-x: hidden;
+              overflow-y: auto;
+            }
             .nav-underline .nav-link {
               color: var(--aba-text-muted) !important;
               font-weight: 500;
@@ -1516,6 +1740,130 @@ ui <- page_navbar(
               background-color: #ffffff !important;
               color: var(--aba-primary) !important;
               font-weight: 600;
+            }
+            #emission_info_subtabs {
+              flex: 1 1 auto;
+              min-width: 0;
+              border-bottom: none !important;
+            }
+            #emission_info_subtabs .nav-link {
+              border: none !important;
+              box-shadow: none !important;
+            }
+            #emission_info_subtabs .nav-link.active {
+              background-color: #ffffff !important;
+              border: 0 !important;
+              border-bottom: 2px solid #ffffff !important;
+              margin-bottom: -2px;
+              box-shadow: none !important;
+              background-image: none !important;
+            }
+            #emission_info_subtabs .nav-link.active::before,
+            #emission_info_subtabs .nav-link.active::after {
+              content: none !important;
+              display: none !important;
+            }
+            .emission-subtabs-wrap .card-header:has(#emission_info_subtabs) {
+              border-bottom: none !important;
+              background-color: #f1dada !important;
+            }
+            .doc-page-card {
+              display: flex;
+              flex-direction: column;
+              min-height: 0;
+              overflow: hidden;
+            }
+            .doc-page-card > .card-header {
+              display: flex;
+              flex: 0 0 auto;
+              align-items: center;
+              justify-content: space-between;
+              flex-wrap: wrap;
+              border-bottom: none !important;
+              background-color: #f1dada !important;
+            }
+            .doc-page-card > .card-header > .nav-tabs {
+              flex: 1 1 auto;
+              min-width: 0;
+              border-bottom: none !important;
+            }
+            .doc-page-card > .card-header .nav-link {
+              border: none !important;
+              box-shadow: none !important;
+            }
+            .doc-page-card > .card-header .nav-link.active {
+              background-color: #ffffff !important;
+              border: 0 !important;
+              border-bottom: 2px solid #ffffff !important;
+              margin-bottom: -2px;
+              box-shadow: none !important;
+              background-image: none !important;
+            }
+            .doc-page-card > .card-header .nav-link.active::before,
+            .doc-page-card > .card-header .nav-link.active::after {
+              content: none !important;
+              display: none !important;
+            }
+            .doc-page-card > .tab-content {
+              flex: 1 1 auto;
+              min-height: 0;
+              overflow: hidden;
+            }
+            .doc-page-card > .tab-content > .tab-pane.active {
+              display: flex;
+              flex-direction: column;
+              min-height: 0;
+              overflow: hidden;
+            }
+            .doc-page-card > .tab-content > .tab-pane.active > .card-body {
+              display: flex;
+              flex: 1 1 auto;
+              flex-direction: column;
+              min-height: 0;
+              overflow: hidden;
+            }
+            .doc-page-card > .tab-content > .tab-pane.active > .card-body > .container-fluid {
+              flex: 1 1 auto;
+              min-height: 0;
+              max-height: none !important;
+              overflow-y: auto !important;
+            }
+            .doc-page-card > .tab-content > .tab-pane[data-value='Land Use NPV References'].active {
+              overflow-y: auto;
+            }
+            .doc-page-card > .tab-content > .tab-pane[data-value='Land Use NPV References'] > .card-body {
+              flex: 0 0 auto;
+              overflow: visible;
+            }
+            .card-header:has(> #scenario_editor_tabs) {
+              display: flex;
+              align-items: center;
+              justify-content: space-between;
+              flex-wrap: wrap;
+              border-bottom: none !important;
+              background-color: #f1dada !important;
+            }
+            #scenario_editor_tabs.nav-tabs {
+              flex: 1 1 auto;
+              min-width: 0;
+              border-bottom: none !important;
+            }
+            #scenario_editor_tabs .nav-link {
+              border: none !important;
+              box-shadow: none !important;
+            }
+            #scenario_editor_tabs .nav-link.active {
+              background-color: #ffffff !important;
+              border: 0 !important;
+              border-bottom: 2px solid #ffffff !important;
+              margin-bottom: -2px;
+              box-shadow: none !important;
+              background-image: none !important;
+            }
+            #scenario_editor_tabs .nav-link.active::before,
+            #scenario_editor_tabs .nav-link.active::after {
+              content: none !important;
+              display: none !important;
             }
 
             /* ── Control Banners & Period Bars ── */
@@ -1884,9 +2232,58 @@ ui <- page_navbar(
               background: var(--aba-surface-muted); color: var(--aba-primary-hover);
             }
             .bslib-sidebar-layout.sidebar-collapsed:has(> .abacost-config-sidebar) > .main { min-width: 0; }
-            .abacost-curve-plot { min-width: 0; }
+            /* ── Abatement Cost Curve Card & Full-screen Sizing ── */
+            #abacost_curve_card { min-height: 620px; }
+            #abacost_curve_card .card-body {
+              display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0;
+            }
+            #abacost_curve_card .bslib-sidebar-layout {
+              display: grid; flex: 1 1 auto; height: 100%; min-height: 0;
+            }
+            #abacost_curve_card .bslib-sidebar-layout > .main {
+              display: flex; flex-direction: column; flex: 1 1 auto; height: 100%; min-height: 0;
+            }
+            #abacost_curve_card.bslib-full-screen {
+              height: 100vh !important; max-height: 100vh !important;
+              width: 100vw !important; max-width: 100vw !important;
+            }
+            #abacost_curve_card.bslib-full-screen .card-body {
+              height: 100% !important; max-height: 100% !important;
+            }
+            #abacost_curve_card.bslib-full-screen .bslib-sidebar-layout {
+              height: 100% !important;
+            }
+            #abacost_curve_card.bslib-full-screen .bslib-sidebar-layout > .main {
+              height: 100% !important;
+            }
+            #abacost_curve_card.bslib-full-screen .abacost-curve-plot {
+              height: 100% !important; flex: 1 1 auto !important;
+            }
+            #abacost_curve_card.bslib-full-screen #curve {
+              height: 100% !important; flex: 1 1 auto !important; min-height: 0 !important;
+            }
+            .abacost-curve-plot {
+              min-width: 0; height: 100%; min-height: 560px;
+              display: flex; flex-direction: column; flex: 1 1 auto;
+            }
+            .abacost-curve-plot #curve,
             .abacost-curve-plot .html-widget,
-            .abacost-curve-plot .abacost-curve-widget { width: 100%; height: 100%; }
+            .abacost-curve-plot .abacost-curve-widget {
+              width: 100% !important; height: 100% !important;
+              flex: 1 1 auto; min-height: 500px;
+            }
+            .abacost_curve {
+              width: 100% !important; height: 100% !important;
+              display: flex; flex-direction: column;
+            }
+            .abacost_curve .abacost-chart {
+              width: 100% !important; height: 100% !important;
+              display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0;
+            }
+            .abacost_curve .abacost-chart svg {
+              width: 100% !important; height: 100% !important;
+              flex: 1 1 auto; display: block;
+            }
             .abacost-right-col { min-width: 0; }
             .abacost-right-col > .card { margin-bottom: 0; }
             #npv_card:has(+ .abacost-right-col) { height: 100%; min-height: 620px; }
@@ -2194,7 +2591,9 @@ ui <- page_navbar(
       #### HEADER ####
       title = "Land Cover",
       icon = icon("earth-asia"),
-      navset_underline(
+      div(
+        class = "main-subtabs-wrap",
+        navset_card_underline(
         id = "input_subtabs",
         nav_panel(
           title = "Land Cover Maps",
@@ -2248,11 +2647,12 @@ ui <- page_navbar(
           conditionalPanel(condition = "!output.is_matrix_pair && !output.is_matrix_single", please_input)
         ),
         nav_panel(
-          title = "",
+          title = "Documentation",
           value = "landcover_info",
           icon = icon("circle-info"),
           landcover_info_ui
         )
+      )
       )
     ),
     
@@ -2262,29 +2662,32 @@ ui <- page_navbar(
       id = "panel_emission",
       icon = icon("industry"),
       
-      navset_underline(
-        id = "emission_subtabs",
-        nav_panel(
-          title = "Carbon stock change emissions",
-          icon = icon("coins"),
-          carbon_emission_first_row
-        ),
-        nav_panel(
-          title = "GHG flux emissions",
-          icon = icon("wind"),
-          conditionalPanel(condition = "output.is_lc_list", other_emission_input),
-          conditionalPanel(condition = "!output.is_lc_list", please_input)
-        ),
-        nav_panel(
-          title = "Emissions summary",
-          icon = icon("chart-simple"),
-          combined_emission_summary_input
-        ),
-        nav_panel(
-          title = "",
-          value = "emission_info",
-          icon = icon("circle-info"),
-          emission_info_ui
+      div(
+        class = "main-subtabs-wrap emission-subtabs-wrap",
+        navset_card_underline(
+          id = "emission_subtabs",
+          nav_panel(
+            title = "Carbon stock change emissions",
+            icon = icon("coins"),
+            carbon_emission_first_row
+          ),
+          nav_panel(
+            title = "GHG flux emissions",
+            icon = icon("wind"),
+            conditionalPanel(condition = "output.is_lc_list", other_emission_input),
+            conditionalPanel(condition = "!output.is_lc_list", please_input)
+          ),
+          nav_panel(
+            title = "Combined emissions",
+            icon = icon("chart-simple"),
+            combined_emission_ui
+          ),
+          nav_panel(
+            title = "Documentation",
+            value = "emission_info",
+            icon = icon("circle-info"),
+            emission_info_ui
+          ),
         )
       )
     ),
@@ -2294,7 +2697,10 @@ ui <- page_navbar(
       title = "Projection",
       id = "panel_projection",
       icon = icon("arrow-trend-up"),
-      navset_underline(
+      div(
+        class = "main-subtabs-wrap",
+        navset_card_underline(
+        id = "projection_subtabs",
         nav_panel(
           title = "Intervention scenarios",
           icon = icon("arrows-split-up-and-left"),
@@ -2308,19 +2714,28 @@ ui <- page_navbar(
           conditionalPanel(condition = "output.is_matrix", projection_summary_ui)
         ),
         nav_panel(
-          title = "",
+          title = "Documentation",
           value = "projection_info",
           icon = icon("circle-info"),
           projection_info_ui
         )
+      )
       )
     ),
     
     nav_panel(
       title = "Economic Trade-Off",
       icon = icon("dollar-sign"),
-      navset_underline(
+      div(
+        class = "main-subtabs-wrap",
+        navset_card_underline(
         id = "economic_subtabs",
+        nav_panel(
+          title = "Net Present Value",
+          icon = icon("coins"),
+          conditionalPanel(condition = "output.is_lc_list", npv_tab_ui),
+          conditionalPanel(condition = "!output.is_lc_list", please_input)
+        ),
         nav_panel(
           title = "Abatement Cost Curve",
           icon = icon("chart-column"),
@@ -2328,11 +2743,12 @@ ui <- page_navbar(
           conditionalPanel(condition = "!output.is_lc_list", please_input)
         ),
         nav_panel(
-          title = "",
+          title = "Documentation",
           value = "economic_info",
           icon = icon("circle-info"),
           economic_info_ui
         )
+      )
       )
     ),
 

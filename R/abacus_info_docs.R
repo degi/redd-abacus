@@ -6,25 +6,92 @@
 ### Sourced from REDD-Abacus SP User Manual (Harja et al. 2011) & ICRAF docs.
 ### ==========================================================================
 
+customIncludeMarkdown <- function(path, table_class = "table table-striped table-bordered table-hover") {
+  html_out <- as.character(includeMarkdown(path))
+  # Inject Bootstrap classes into all <table> tags
+  html_out <- gsub("<table>", sprintf('<table class="%s">', table_class), html_out, fixed = TRUE)
+  HTML(html_out)
+}
+
 #' Helper to generate a standardized documentation section header
-doc_header <- function(title, subtitle, icon_name, badge_text = "Methodology & Reference") {
+doc_download_controls <- function(key, class = NULL) {
   tags$div(
-    class = "d-flex justify-content-between align-items-start flex-wrap gap-2 pb-3 mb-4 border-bottom",
-    tags$div(
-      tags$h4(
-        class = "fw-bold mb-1 d-flex align-items-center gap-2",
-        style = "color: #540b0e;",
-        icon(icon_name, class = "text-secondary"),
-        title
-      ),
-      tags$div(class = "text-muted", style = "font-size: 0.9rem;", subtitle)
+    class = paste(
+      "doc-download-controls d-flex align-items-center gap-2",
+      if (!is.null(class)) class
     ),
-    tags$span(
-      class = "badge bg-danger-subtle text-danger-emphasis border border-danger-subtle px-2 py-1 align-self-center",
-      style = "font-size: 0.75rem; letter-spacing: 0.5px;",
-      badge_text
+    downloadButton(
+      paste0("download_docs_", key, "_md"),
+      "Markdown",
+      class = "btn-sm btn-outline-secondary"
+    ),
+    downloadButton(
+      paste0("download_docs_", key, "_pdf"),
+      "PDF",
+      class = "btn-sm btn-outline-secondary"
     )
   )
+}
+
+doc_header <- function(title, subtitle, icon_name, badge_text = "Methodology & Reference", download_key = NULL) {
+  title_content <- tags$div(
+    tags$h4(
+      class = "fw-bold mb-1 d-flex align-items-center gap-2",
+      style = "color: #540b0e;",
+      icon(icon_name, class = "text-secondary"),
+      title
+    ),
+    tags$div(class = "text-muted", style = "font-size: 0.9rem;", subtitle)
+  )
+  badge <- tags$span(
+    class = "badge bg-danger-subtle text-danger-emphasis border border-danger-subtle px-2 py-1 align-self-center",
+    style = "font-size: 0.75rem; letter-spacing: 0.5px;",
+    badge_text
+  )
+
+  if (is.null(download_key)) {
+    return(tags$div(
+      class = "d-flex justify-content-between align-items-start flex-wrap gap-2 pb-3 mb-4 border-bottom",
+      title_content,
+      badge
+    ))
+  }
+
+  bslib::card_header(
+    title_content,
+    bslib::toolbar(
+      doc_download_controls(download_key),
+      badge,
+      align = "right",
+      gap = "0.5rem"
+    ),
+    class = "d-flex justify-content-between align-items-center flex-wrap gap-2"
+  )
+}
+
+doc_page_card <- function(page, key, additional_tabs = list()) {
+  page$attribs$style <- "min-height: 0; overflow-y: auto;"
+  tabs <- do.call(
+    bslib::navset_card_tab,
+    c(
+      list(
+        id = paste0(key, "_info_subtabs"),
+        nav_panel("Overview", page)
+      ),
+      additional_tabs,
+      list(height = "calc(100vh - 180px)")
+    )
+  )
+
+  tabs$children[[1]] <- htmltools::tagAppendAttributes(
+    htmltools::tagAppendChild(
+      tabs$children[[1]],
+      bslib::toolbar(doc_download_controls(key), align = "right")
+    ),
+    class = "d-flex align-items-center justify-content-between flex-wrap"
+  )
+
+  htmltools::tagAppendAttributes(tabs, class = "doc-page-card")
 }
 
 #' Helper to generate a styled sub-tab documentation card
@@ -58,6 +125,7 @@ doc_subtab_card <- function(title, icon_name, description, details_list = NULL, 
     )
   )
 }
+
 
 #' Helper to generate a styled formula box with variable definitions
 doc_formula_card <- function(title, formula_html, explanation = NULL, var_table = NULL) {
@@ -124,7 +192,7 @@ doc_references_card <- function(refs) {
 ### 1. LAND COVER MODULE DOCUMENTATION
 ### ==========================================================================
 
-landcover_info_ui <- tags$div(
+landcover_info_content <- tags$div(
   class = "container-fluid py-3 px-3",
   style = "max-height: calc(100vh - 180px); overflow-y: auto;",
   
@@ -173,6 +241,42 @@ landcover_info_ui <- tags$div(
     badge = "Matrix & Trajectories"
   ),
   
+  tags$h5(class = "fw-bold text-dark mt-4 mb-3 d-flex align-items-center gap-2", icon("database", class = "text-secondary"), "Free & Open Spatial Data Sources"),
+  
+  doc_subtab_card(
+    title = "Global Peatland Map (GPM 2022) — Peat Soil Zonation",
+    icon_name = "layer-group",
+    description = tagList(
+      "The bundled peatland distribution dataset in REDD-Abacus is taken from the ",
+      tags$a(href = "https://globalpeatlands.org/", target = "_blank", class = "fw-bold text-decoration-none", "Global Peatlands Initiative (GPI)"),
+      ", coordinated by the United Nations Environment Programme (UNEP) and Greifswald Mire Centre. All resources from this initiative are open and freely available for research, conservation, and policy planning."
+    ),
+    details_list = list(
+      tagList(tags$strong("Dataset & Coverage: "), "Global Peatland Map 2022 (GLOpeat GPA22WGS), providing global coverage at 1×1 km (~30 arc-second) resolution in WGS 84 coordinate system."),
+      tagList(tags$strong("Classification Scheme: "), "Identifies organic peat soils across landscapes: Class 1 = ", tags$span(style = "color:#8B4513; font-weight:600;", "Peat"), " (Peat dominated), Class 2 = ", tags$span(style = "color:#D2B48C; font-weight:600;", "Peat mixture"), " (Peat in soil mosaic), and Class 3 = ", tags$span(style = "color:#A8C090; font-weight:600;", "Mineral soil"), " (all non-peat areas within the study area)."),
+      tagList(tags$strong("Application in REDD-Abacus: "), "Importing the peat layer as a zonation map automatically crops and warps the global dataset to the exact boundary of your uploaded land cover map. This enables stratified GHG accounting: land conversions on drained organic soils trigger substantial continuous oxidation emissions (CO₂, N₂O), while mineral soils follow biomass stock differences."),
+      tagList(tags$strong("One-Click Import: "), "Available directly in the Options menu (gear icon in the top navbar) once a base land cover map is uploaded.")
+    ),
+    badge = "Free & Open Resource"
+  ),
+  
+  doc_subtab_card(
+    title = "Multi-Temporal Land Cover Data — MapBiomas Project",
+    icon_name = "earth-americas",
+    description = tagList(
+      "The example multi-temporal land cover datasets provided with REDD-Abacus (such as the Tanjung Jabung Barat, Jambi series 1990–2024) are taken from the ",
+      tags$a(href = "https://mapbiomas.org/", target = "_blank", class = "fw-bold text-decoration-none", "MapBiomas Project"),
+      ". MapBiomas produces annual, high-resolution historical land use and land cover maps that are completely free and open to the public."
+    ),
+    details_list = list(
+      tagList(tags$strong("Methodology & Resolution: "), "Annual wall-to-wall 30 m pixel resolution classifications produced by processing historical Landsat satellite imagery collections with machine learning algorithms on Google Earth Engine."),
+      tagList(tags$strong("Standardized Categories: "), "Consistent hierarchical classes separating natural forest formations (primary forest, secondary forest, mangrove, peat swamp forest) from agricultural expansion (oil palm, rubber, timber plantations, mosaics, and cropland)."),
+      tagList(tags$strong("Transition Dynamics: "), "MapBiomas multi-decadal time-series allow REDD-Abacus to reconstruct historical Analysis of Land Use and Cover Trajectory (ALUCT) transition matrices, calculate empirical conversion probabilities, and project Business-As-Usual baseline trajectories."),
+      tagList(tags$strong("Open Data License: "), "All MapBiomas datasets and methodologies are publicly accessible under Creative Commons (CC-BY-SA) licenses to foster transparent, community-driven landscape and climate governance.")
+    ),
+    badge = "Free & Open Resource"
+  ),
+  
   tags$h5(class = "fw-bold text-dark mt-4 mb-3 d-flex align-items-center gap-2", icon("calculator", class = "text-secondary"), "Mathematical Formulation"),
   
   doc_formula_card(
@@ -198,19 +302,109 @@ landcover_info_ui <- tags$div(
     "Harja D, Dewi S, van Noordwijk M, Ekadinata A, Rahmanulloh A. (2011). REDD Abacus SP - User Manual and Software. World Agroforestry Centre (ICRAF), Southeast Asia Regional Office, Bogor, Indonesia. 89p.",
     "Ekadinata A, Rahmanulloh A, Pambudhi F, Ibrahim I, van Noordwijk M, Sofiyuddin M, Sardjono MA, Rahayu S, Dewi S, Budidarsono S, Said Z. (2010). Carbon Emissions from Land Use, Land Use Change and Forestry (LULUCF) in Berau District, East Kalimantan, Indonesia. ICRAF.",
     "Widayati A, Ekadinata A, Johana F, Said Z. (2010). Consequences of land use change for carbon emissions. In: Tata HL, van Noordwijk M (eds). Human livelihoods, ecosystem services and the habitat of the Sumatra orangutan. ICRAF Southeast Asia.",
-    "World Agroforestry Centre. (2009). Analysis of Land Use and Cover Trajectory (ALUCT). Bogor, Indonesia."
+    "World Agroforestry Centre. (2009). Analysis of Land Use and Cover Trajectory (ALUCT). Bogor, Indonesia.",
+    "Global Peatlands Initiative, UNEP, Greifswald Mire Centre. (2022). Global Peatland Map 2022 (GPM2022), version 2.0. United Nations Environment Programme & Greifswald Mire Centre. Sourced from: https://globalpeatlands.org/",
+    "MapBiomas Project. (2024). MapBiomas: Collection of Annual Land Cover and Land Use Maps. Network MapBiomas. Sourced from: https://mapbiomas.org/"
   ))
 )
+
+landcover_info_ui <- doc_page_card(landcover_info_content, key = "landcover")
+landcover_info_export_ui <- landcover_info_content
 
 
 ### ==========================================================================
 ### 2. EMISSION MODULE DOCUMENTATION
 ### ==========================================================================
 
-emission_info_ui <- tags$div(
+carbon_stock_lookup_overview <- function() {
+  lookup <- carbon_stock_general_lookup
+  preferred_order <- c(
+    "Natural forest", "Secondary forest", "Swamp forest", "Mangrove",
+    "Plantation forest", "Eucalyptus plantation", "Oil palm plantation",
+    "Agroforestry", "Shade coffee agroforestry", "Coffee polyculture",
+    "Cacao agroforestry", "Homegarden and mixed garden agroforestry",
+    "Annual cropland", "Paddy or rice field", "Perennial tree crops",
+    "Agriculture", "Grassland or pasture", "Dry shrubland", "Wet shrubland",
+    "Shrubland or bushland",
+    "Amazonian savanna", "Cerrado savanna", "Cerrado woodland",
+    "African savanna and woodland", "Open woodland and dry forest",
+    "Savanna or woodland", "Wetland (non-forest)",
+    "Built-up or settlement", "Bare ground or rock", "Open water", "Mining"
+  )
+  lookup <- lookup[match(preferred_order[preferred_order %in% lookup$key], lookup$key), , drop = FALSE]
+  table_rows <- lapply(seq_len(nrow(lookup)), function(i) {
+    tags$tr(
+      tags$th(scope = "row", lookup$key[[i]]),
+      tags$td(formatC(lookup$default[[i]], format = "f", digits = 2)),
+      tags$td(paste0(
+        formatC(lookup$minimum[[i]], format = "f", digits = 2),
+        "–",
+        formatC(lookup$maximum[[i]], format = "f", digits = 2)
+      )),
+      tags$td(lookup$references[[i]]),
+      tags$td(lookup$values_used[[i]]),
+      tags$td(
+        tags$span(lookup$basis[[i]]),
+        if (nzchar(lookup$note[[i]])) tags$div(class = "small text-muted mt-1", lookup$note[[i]]),
+        tags$details(
+          class = "small mt-1",
+          tags$summary("Reference sources"),
+          tags$div(class = "text-muted mt-1", lookup$sources[[i]])
+        )
+      )
+    )
+  })
+
+  tags$section(
+    id = "carbon-stock-lookup",
+    class = "mb-4",
+    tags$h5(
+      class = "fw-bold text-dark mt-4 mb-2 d-flex align-items-center gap-2",
+      icon("table", class = "text-secondary"),
+      "General Carbon-Stock Lookup (AGB + BGB)"
+    ),
+    tags$p(
+      class = "small text-muted mb-2",
+      "Cross-region median proxies from the Carbon Stock Reference. Values are t C ha⁻¹; the listed range is the spread of included values, not a confidence interval. Each documented observation contributes separately; individual plot or class-stratum values are used when available, otherwise a source's published system mean counts once. Agriculture is a broad fallback: use annual cropland, paddy, perennial tree crops, oil palm, or agroforestry when the legend identifies the system. Agroforestry has additional groups for shade coffee, coffee polyculture, cacao, and homegarden/mixed garden. Dry and wet shrubland have source-defined groups. Savanna/woodland is subdivided by region and physiognomy where evidence allows; those regional groups have limited source coverage. There is no single Non-forest natural default because it combines distinct grassland, shrubland, and savanna types. Coffee subplot values are nested within one plot per system and are not independent sites. AGB-only estimates are converted with a stated BGB fallback and flagged; range midpoints are used once, not as separate observations. Some zero values for mining, bare ground, open water, and wetlands are broad national land-category proxies rather than direct measurements. Hover over the method cell for source names and caveats."
+    ),
+    tags$div(
+      class = "table-responsive border rounded",
+      tags$table(
+        class = "table table-sm table-striped table-bordered align-middle mb-0",
+        style = "font-size: 0.8rem;",
+        tags$thead(tags$tr(
+          tags$th("Lookup class"),
+          tags$th("Median default (t C ha⁻¹)"),
+          tags$th("Reference range"),
+          tags$th("Source references"),
+          tags$th("Values used"),
+          tags$th("Basis / notes")
+        )),
+        tags$tbody(table_rows)
+      )
+    ),
+    tags$p(
+      class = "small text-muted mt-2 mb-0",
+      "When a source reports only aboveground carbon, the lookup estimates AGB+BGB as AGB × 1.25 (BGB assumed 25% of AGB), clearly marked in the table. This is a rough fallback, not a universal ratio: the ",
+      tags$a(
+        href = "https://www.ipcc-nggip.iges.or.jp/public/2006gl/vol4.html",
+        target = "_blank",
+        "IPCC Guidelines"
+      ),
+      " and ",
+      tags$a(
+        href = "https://doi.org/10.1111/j.1365-2486.2005.001043.x",
+        target = "_blank",
+        "Mokany et al. (2006)"
+      ),
+      " support using vegetation-specific root-to-shoot ratios when available. Do not add BGB again to references that already report AGB+BGB."
+    )
+  )
+}
+
+emission_info_overview <- tags$div(
   class = "container-fluid py-3 px-3",
-  style = "max-height: calc(100vh - 180px); overflow-y: auto;",
-  
+
   doc_header(
     title = "Emission Module Documentation",
     subtitle = "Carbon Stock Accounting, Stoichiometric Conversion & GHG Fluxes",
@@ -227,6 +421,8 @@ emission_info_ui <- tags$div(
     "alongside continuous annual non-biomass GHG fluxes (peat decomposition, drainage, oxidation, and non-CO₂ gases). ",
     "All emissions and removals are converted into carbon dioxide equivalent (t CO₂e) and mapped spatially across the landscape."
   ),
+
+  carbon_stock_lookup_overview(),
   
   tags$h5(class = "fw-bold text-dark mt-4 mb-3 d-flex align-items-center gap-2", icon("layer-group", class = "text-secondary"), "Sub-Tabs Description & Workflows"),
   
@@ -235,10 +431,19 @@ emission_info_ui <- tags$div(
     icon_name = "coins",
     description = "Calculates emissions and sequestration from living biomass changes based on the carbon density of each land cover class.",
     details_list = list(
-      tagList(tags$strong("Time-Averaged Carbon Stock: "), "Each land cover type is assigned a representative carbon stock (t C ha⁻¹), reflecting the typical average biomass over its lifecycle (aboveground biomass, belowground roots, understory, and dead organic matter)."),
-      tagList(tags$strong("Gross Emission vs. Sequestration: "), "When carbon stock decreases (Ci > Cj), carbon is released as gross emission (E > 0). When carbon stock increases (Ci < Cj, e.g. forest restoration, agroforestry), carbon is sequestered from the atmosphere (E < 0, carbon sink)."),
-      tagList(tags$strong("Stoichiometric Conversion: "), "Elemental carbon (C) is converted to carbon dioxide (CO₂) using the stoichiometric ratio of their molecular weights: 44 / 12 ≈ 3.667."),
-      tagList(tags$strong("Emission Intensity Map: "), "Renders a spatial raster map displaying carbon emission intensity (t CO₂e ha⁻¹) for each transition pixel across the landscape.")
+      tagList(tags$strong("Time-Averaged Carbon Stock Table: "), "The editable table on the left assigns each land cover class a representative living-biomass carbon stock (C, t C ha⁻¹), normally AGB+BGB. Soil, peat, deadwood, and litter are excluded. The general lookup below uses published AGB+BGB values where available; where an included reference reports AGB only, it estimates BGB as 25% of AGB and marks that estimate. These cross-region defaults are user-configurable and can be imported from CSV."),
+      tagList(tags$strong("How the emission is calculated from the table: "),
+        "For every pixel in the landscape, the app looks up the carbon stock of the land cover at time t1 (C_i) and at time t2 (C_j) using the C-stock table. ",
+        "The pixel-level emission intensity is: (C_i − C_j) × 44/12 (t CO₂e ha⁻¹). ",
+        "When C_i > C_j the pixel is a source (positive emission); when C_i < C_j it is a sink (negative, sequestration). ",
+        "Total landscape emission and sequestration are then aggregated by multiplying each pixel's intensity by its area."),
+      tagList(tags$strong("How the emission intensity map is generated: "),
+        "Both land cover maps (Before and After) are loaded into memory and spatially aligned. ",
+        "The app reclassifies each map using the C-stock table — replacing every land cover ID with its carbon stock value. ",
+        "The Before carbon-stock raster is subtracted from the After raster, then multiplied by 44/12. ",
+        "The resulting raster (mapc) stores the per-pixel emission intensity (t CO₂e ha⁻¹); positive values are red (emission hotspots), negative values are green (carbon sinks)."),
+      tagList(tags$strong("Gross Emission vs. Sequestration: "), "Positive pixels are summed to get total gross emission; negative pixels yield total gross sequestration. Net emission = gross emission − sequestration."),
+      tagList(tags$strong("Stoichiometric Conversion: "), "Elemental carbon (C) is converted to carbon dioxide equivalent (CO₂e) using the molecular weight ratio 44/12 ≈ 3.667.")
     ),
     badge = "Biomass Stock Difference"
   ),
@@ -248,9 +453,25 @@ emission_info_ui <- tags$div(
     icon_name = "wind",
     description = "Accounts for continuous, recurring non-biomass emissions that occur annually throughout the period (e.g. peatland oxidation, fertilizer N₂O, and wetland CH₄).",
     details_list = list(
-      tagList(tags$strong("Annual Emission Factors: "), "Defined as recurring annual flux rates (t CO₂e ha⁻¹ yr⁻¹) linked to specific land covers or transition pathways."),
-      tagList(tags$strong("Peatland Drainage & Oxidation: "), "Drained peat soils undergo continuous aerobic heterotrophic decomposition, releasing large quantities of CO₂ each year independent of aboveground vegetation changes."),
-      tagList(tags$strong("Temporal Multiplication: "), "Annual flux factors are multiplied by the duration of the transition period in years (T = t2 - t1) to compute cumulative flux emissions.")
+      tagList(tags$strong("Flux Factor Table: "),
+        "The editable table assigns an annual emission factor (efactor, t CO₂e ha⁻¹ yr⁻¹) to specific land cover classes or zones. ",
+        "Each row specifies: ", tags$em("source"), " (a named emission source, e.g. 'Peat_CO2'), ",
+        tags$em("applies_to"), " (a semicolon-separated list of target land cover IDs, optionally zone-restricted with 'z:mapID:zoneID' tokens), and ",
+        tags$em("efactor"), " (the annual rate). ",
+        "Multiple sources are additive; multiple rows within the same source that apply to overlapping land covers are averaged."),
+      tagList(tags$strong("How flux emission is calculated from the table: "),
+        "For each pixel, the app evaluates which factor rows apply at time t1 and at time t2 separately (based on land cover ID and zone membership). ",
+        "Within each source, overlapping factor rows are averaged at the pixel level; across sources, the per-source averages are summed. ",
+        "The pixel flux intensity at t1 and t2 is then time-averaged: F_pixel = (EF_t1 + EF_t2) / 2 (t CO₂e ha⁻¹ yr⁻¹). ",
+        "Cumulative flux emission per pixel = F_pixel × T, where T = t2 − t1 in years."),
+      tagList(tags$strong("How the emission intensity map is generated: "),
+        "Two intermediate rasters are built — one for emission factors evaluated at t1 (using the Before map) and one at t2 (using the After map). ",
+        "These are averaged: map_ghg = (raster_t1 + raster_t2) / 2 × T. ",
+        "The resulting map shows cumulative per-pixel GHG flux intensity (t CO₂e ha⁻¹) over the full period."),
+      tagList(tags$strong("Zonation-restricted factors: "),
+        "If a factor row is tagged with a zone (e.g. 'z:peat_map:3'), it only applies to pixels that fall within that specific zone in the specified zonation map. ",
+        "This allows, for example, peat oxidation factors to be restricted to peat-soil strata only."),
+      tagList(tags$strong("Peatland Drainage & Oxidation: "), "Drained peat soils undergo continuous aerobic heterotrophic decomposition, releasing large quantities of CO₂ each year independent of aboveground vegetation changes. These are best modelled as recurring annual flux factors applied to peat-zone pixels.")
     ),
     badge = "Peat & Soil Fluxes"
   ),
@@ -260,8 +481,9 @@ emission_info_ui <- tags$div(
     icon_name = "chart-simple",
     description = "Integrates carbon stock changes and GHG fluxes into combined landscape emissions and provides spatial and tabular summaries.",
     details_list = list(
-      tagList(tags$strong("Total Combined Emissions: "), "Sums biomass carbon changes and all active GHG flux sources per transition and zone: E_total = E_carbon + E_flux."),
-      tagList(tags$strong("Landscape Emission Intensity: "), "Combined emission intensity map showing total net emissions per hectare (t CO₂e ha⁻¹)."),
+      tagList(tags$strong("Total Combined Emissions: "), "The combined emission intensity map (map_all) is computed by adding the carbon stock change raster (mapc) and the GHG flux raster (map_ghg) pixel by pixel. If only one source is available, the other is treated as zero. Total = E_carbon + E_flux."),
+      tagList(tags$strong("Landscape Emission Intensity Map: "), "Displays net combined emissions per hectare (t CO₂e ha⁻¹) across the landscape. Each pixel reflects both the biomass carbon stock change and the cumulative recurring flux contribution over the full analysis period."),
+      tagList(tags$strong("Emission Partition (Summary box): "), "The info box breaks down gross emission, sequestration and net for each component (Carbon stock change and GHG flux) so users can see how much each source contributes to the landscape total."),
       tagList(tags$strong("Waterfall & Summary Tables: "), "Presents emissions categorized by major land transition groups, allowing rapid identification of the largest emission hotspots in the region.")
     ),
     badge = "Combined Landscape Totals"
@@ -270,39 +492,106 @@ emission_info_ui <- tags$div(
   tags$h5(class = "fw-bold text-dark mt-4 mb-3 d-flex align-items-center gap-2", icon("calculator", class = "text-secondary"), "Mathematical Formulation"),
   
   doc_formula_card(
-    title = "Biomass Carbon Emission & Stoichiometric Conversion",
+    title = "Carbon Emission Intensity Map (pixel-level)",
     formula_html = tags$div(
-      tags$div("E", tags$sub("C, i,j"), " = - (C", tags$sub("j"), " - C", tags$sub("i"), ") × ", tags$span(style = "font-weight: bold;", "44/12"), " × A", tags$sub("i,j"), "  (t CO", tags$sub("2"), "e)"),
-      tags$div(style = "font-size: 0.9rem; margin-top: 6px; color: #555;", "where  44/12 ≈ 3.667  is the stoichiometric ratio of CO₂ to C")
+      tags$div(
+        tags$span(style = "font-weight: bold;", "I"),
+        tags$sub("C, pixel"),
+        " = (C", tags$sub("i"), " − C", tags$sub("j"), ") × ",
+        tags$span(style = "font-weight: bold;", "44/12"),
+        "  (t CO", tags$sub("2"), "e ha⁻¹)"
+      ),
+      tags$div(
+        tags$span(style = "font-weight: bold;", "E"),
+        tags$sub("C, total"),
+        " = Σ I", tags$sub("C, pixel"), " × A", tags$sub("pixel"),
+        "  (t CO", tags$sub("2"), "e)",
+        style = "margin-top: 4px;"
+      ),
+      tags$div(style = "font-size: 0.9rem; margin-top: 6px; color: #555;",
+        "Implemented as: me = (m1c − m2c) × 44/12, where m1c and m2c are land cover rasters reclassified by the C-stock table."
+      )
     ),
-    explanation = "Loss of biomass carbon (C_i > C_j) results in positive emissions (E > 0). Carbon accumulation (C_i < C_j) results in negative emissions (E < 0, removals).",
+    explanation = "Each pixel's emission is the difference between its Before (C_i) and After (C_j) carbon stock, converted to CO₂e. Positive = source; negative = sink.",
     var_table = data.frame(
-      Var = c("C_i", "C_j", "44/12", "A_i,j", "E_C, i,j"),
+      Var = c("C_i", "C_j", "44/12", "A_pixel", "I_C, pixel", "E_C, total"),
       Desc = c(
-        "Time-averaged carbon stock of initial land cover class i (t C ha⁻¹)",
-        "Time-averaged carbon stock of subsequent land cover class j (t C ha⁻¹)",
-        "Molecular weight ratio converting elemental carbon to carbon dioxide (3.6667)",
-        "Area of transition from class i to class j (ha)",
-        "Total carbon stock change emissions (t CO₂e) from transition i to j"
+        "Carbon stock of land cover class at time t1 (Before), t C ha⁻¹",
+        "Carbon stock of land cover class at time t2 (After), t C ha⁻¹",
+        "Molecular weight ratio of CO₂ to C: 3.6667",
+        "Pixel area in hectares",
+        "Per-pixel carbon emission intensity (t CO₂e ha⁻¹)",
+        "Total landscape carbon emission — sum of positive pixels × area (t CO₂e)"
       ),
       stringsAsFactors = FALSE
     )
   ),
   
   doc_formula_card(
-    title = "Total Combined Emissions (Biomass + Peat/GHG Fluxes)",
+    title = "GHG Flux Emission Intensity Map (pixel-level)",
     formula_html = tags$div(
-      tags$div("E", tags$sub("total, i,j"), " = E", tags$sub("C, i,j"), " + (F", tags$sub("i,j"), " × T × A", tags$sub("i,j"), ")  (t CO", tags$sub("2"), "e)"),
-      tags$div(style = "font-size: 0.9rem; margin-top: 6px; color: #555;", "Emission Intensity (I", tags$sub("i,j"), "):   I", tags$sub("i,j"), " = E", tags$sub("total, i,j"), " / A", tags$sub("i,j"), "  (t CO", tags$sub("2"), "e ha⁻¹)")
+      tags$div(
+        tags$span(style = "font-weight: bold;", "EF"),
+        tags$sub("pixel, t"),
+        " = Σ", tags$sub("src"), " avg", tags$sub("src"), "(efactor, pixel, t)",
+        "  (t CO", tags$sub("2"), "e ha⁻¹ yr⁻¹)"
+      ),
+      tags$div(
+        tags$span(style = "font-weight: bold;", "I"),
+        tags$sub("flux, pixel"),
+        " = (EF", tags$sub("pixel, t1"), " + EF", tags$sub("pixel, t2"), ") / 2  ×  T",
+        "  (t CO", tags$sub("2"), "e ha⁻¹)",
+        style = "margin-top: 4px;"
+      ),
+      tags$div(style = "font-size: 0.9rem; margin-top: 6px; color: #555;",
+        "Implemented as: map_ghg = (raster_t1 + raster_t2) × T / 2, where each raster applies factors conditionally on land cover ID and zone membership."
+      )
     ),
-    explanation = "F(i,j) represents the annual emission factor from organic soils/peat, and T is the duration of the observation period in years.",
+    explanation = paste0(
+      "For each pixel and each emission source, the annual factor is averaged across overlapping factor rows within that source (intra-source average), ",
+      "then summed across sources (inter-source sum). This is done separately at t1 and t2, then time-averaged and multiplied by the period length T."
+    ),
     var_table = data.frame(
-      Var = c("F_i,j", "T", "E_flux", "I_i,j"),
+      Var = c("efactor", "avg_src(·, t)", "EF_pixel, t", "T", "I_flux, pixel"),
       Desc = c(
-        "Annual flux emission factor (t CO₂e ha⁻¹ yr⁻¹) from peat decomposition, drainage, or agricultural management",
-        "Duration of the transition period in years (T = Year_t2 - Year_t1)",
-        "Total recurring flux emission: E_flux = F_i,j × T × A_i,j (t CO₂e)",
-        "Emission intensity per unit area: I_i,j = (C_i - C_j) × 44/12 + F_i,j × T (t CO₂e ha⁻¹)"
+        "Annual flux emission factor from the factor table (t CO₂e ha⁻¹ yr⁻¹), applied only to matching land cover IDs and zone strata",
+        "Within-source average of all factor rows whose land cover and zone conditions match the pixel at time t",
+        "Total annual flux emission factor at a pixel at time t: sum of per-source averages across all active sources",
+        "Duration of the analysis period in years (T = Year_t2 − Year_t1)",
+        "Cumulative per-pixel GHG flux emission intensity over the full period (t CO₂e ha⁻¹)"
+      ),
+      stringsAsFactors = FALSE
+    )
+  ),
+  
+  doc_formula_card(
+    title = "Total Combined Emissions (Biomass + GHG Fluxes)",
+    formula_html = tags$div(
+      tags$div(
+        tags$span(style = "font-weight: bold;", "I"),
+        tags$sub("total, pixel"),
+        " = I", tags$sub("C, pixel"), " + I", tags$sub("flux, pixel"),
+        "  (t CO", tags$sub("2"), "e ha⁻¹)"
+      ),
+      tags$div(
+        tags$span(style = "font-weight: bold;", "E"),
+        tags$sub("total"),
+        " = Σ", tags$sub("pixel"), " I", tags$sub("total, pixel"), " × A", tags$sub("pixel"),
+        "  (t CO", tags$sub("2"), "e)",
+        style = "margin-top: 4px;"
+      ),
+      tags$div(style = "font-size: 0.9rem; margin-top: 6px; color: #555;",
+        "Implemented as: map_all = mapc + map_ghg (pixel-by-pixel raster addition)."
+      )
+    ),
+    explanation = "The combined intensity map is the direct pixel-wise sum of the carbon-stock-change raster and the GHG-flux raster. Total landscape emission integrates both components.",
+    var_table = data.frame(
+      Var = c("I_C, pixel", "I_flux, pixel", "I_total, pixel", "E_total"),
+      Desc = c(
+        "Per-pixel carbon stock change emission intensity (t CO₂e ha⁻¹)",
+        "Per-pixel cumulative GHG flux emission intensity (t CO₂e ha⁻¹)",
+        "Combined per-pixel emission intensity summed over both components",
+        "Total landscape net emission: sum of all pixels × pixel area (t CO₂e)"
       ),
       stringsAsFactors = FALSE
     )
@@ -310,6 +599,8 @@ emission_info_ui <- tags$div(
   
   doc_references_card(list(
     "IPCC. (2006). 2006 IPCC Guidelines for National Greenhouse Gas Inventories: Volume 4 Agriculture, Forestry and Other Land Use (AFOLU). Eggleston HS, Buendia L, Miwa K, Ngara T, Tanabe K (eds). IGES, Japan.",
+    "Mokany K, Raison RJ, Prokushkin AS. (2006). Critical analysis of root:shoot ratios in terrestrial biomes. Global Change Biology, 12(1), 84–96. https://doi.org/10.1111/j.1365-2486.2005.001043.x",
+    "Hergoualc’h K, Verchot LV. (2014). Greenhouse gas emission factors for land use and land-use change in Southeast Asian peatlands. Mitigation and Adaptation Strategies for Global Change, 19(6), 789–807. https://doi.org/10.1007/s11027-013-9511-x",
     "Hairiah K, Dewi S, Agus F, van Noordwijk M, Rahayu S, Velarde SJ. (2010). Measuring Carbon Stocks Across Land Use Systems: A Manual. World Agroforestry Centre (ICRAF), SE Asia Regional Office, Brawijaya University, and ICALRRD. Bogor, Indonesia.",
     "Page SE, Siegert F, Rieley JO, Boehm HV, Jayak A, Limin S. (2002). The amount of carbon released from peat and forest fires in Indonesia during 1997. Nature, 420: 61-65.",
     "Sitompul SM, Hairiah K, van Noordwijk M, Palm CA. (2001). Carbon stocks of tropical land use systems as part of the global C balance: effects of forest conversion and options for clean development activities. ASB Lecture Note 4A. ICRAF, Bogor."
@@ -317,11 +608,286 @@ emission_info_ui <- tags$div(
 )
 
 
+
+emission_info_ui <- local({
+  tabs <- navset_card_tab(
+    id = "emission_info_subtabs",
+    nav_panel("Overview", emission_info_overview),
+    nav_panel("Carbon Stock Reference", customIncludeMarkdown("docs/files/Carbon_Stock_Reference.md")),
+    nav_panel("Peat GHG Flux Factors", customIncludeMarkdown("docs/files/Peat_GHG_Flux_Factors.md")),
+    nav_panel("Mineral Soil GHG Flux Factors", customIncludeMarkdown("docs/files/Mineral_Soil_GHG_Flux_Factors.md"))
+  )
+
+  tabs$children[[1]] <- htmltools::tagAppendAttributes(
+    htmltools::tagAppendChild(
+      tabs$children[[1]],
+      bslib::toolbar(doc_download_controls("emission"), align = "right")
+    ),
+    class = "d-flex align-items-center justify-content-between flex-wrap"
+  )
+  tabs
+})
+
+emission_info_export_ui <- tagList(
+  emission_info_overview,
+  tags$div(class = "doc-page-break"),
+  customIncludeMarkdown("docs/files/Carbon_Stock_Reference.md"),
+  tags$div(class = "doc-page-break"),
+  customIncludeMarkdown("docs/files/Peat_GHG_Flux_Factors.md"),
+  tags$div(class = "doc-page-break"),
+  customIncludeMarkdown("docs/files/Mineral_Soil_GHG_Flux_Factors.md")
+)
+
+write_documentation_download <- function(content, title, file, format = c("md", "pdf")) {
+  format <- match.arg(format)
+
+  required_packages <- c("xml2")
+  if (identical(format, "md")) {
+    required_packages <- c(required_packages, "rmarkdown")
+  } else {
+    required_packages <- c(required_packages, "chromote", "base64enc")
+  }
+  missing_packages <- required_packages[
+    !vapply(required_packages, requireNamespace, logical(1), quietly = TRUE)
+  ]
+  if (length(missing_packages) > 0) {
+    stop(
+      "Documentation export requires R package(s): ",
+      paste(missing_packages, collapse = ", "),
+      call. = FALSE
+    )
+  }
+
+  if (identical(format, "md") && !rmarkdown::pandoc_available()) {
+    stop("Markdown export requires Pandoc.", call. = FALSE)
+  }
+
+  export_dir <- tempfile("redd-abacus-doc-")
+  if (!dir.create(export_dir)) {
+    stop("Could not create a temporary documentation export directory.", call. = FALSE)
+  }
+  on.exit(unlink(export_dir, recursive = TRUE), add = TRUE)
+
+  html_path <- file.path(export_dir, "documentation.html")
+  document <- htmltools::tags$html(
+    lang = "en",
+    htmltools::tags$head(
+      htmltools::tags$meta(charset = "utf-8"),
+      htmltools::tags$title(title),
+      htmltools::tags$style(htmltools::HTML("
+        @page { size: A4; margin: 15mm 15mm 17mm; }
+        * { box-sizing: border-box; }
+        html { background: #fff; }
+        body {
+          margin: 0;
+          color: #263238;
+          background: #fff;
+          font-family: Arial, Helvetica, sans-serif;
+          font-size: 10pt;
+          line-height: 1.5;
+          -webkit-print-color-adjust: exact;
+          print-color-adjust: exact;
+        }
+        .doc-export { width: 100%; }
+        .doc-export .container-fluid {
+          width: 100%;
+          max-width: none;
+          height: auto !important;
+          max-height: none !important;
+          overflow: visible !important;
+          padding: 0 !important;
+        }
+        .doc-export h1, .doc-export h2, .doc-export h3,
+        .doc-export h4, .doc-export h5, .doc-export h6 {
+          color: #540b0e;
+          font-family: Arial, Helvetica, sans-serif;
+          font-weight: 700;
+          line-height: 1.25;
+          page-break-after: avoid;
+          break-after: avoid;
+        }
+        .doc-export h1 {
+          margin: 0 0 12pt;
+          padding-bottom: 7pt;
+          border-bottom: 2px solid #a34a50;
+          font-size: 21pt;
+        }
+        .doc-export h2 {
+          margin: 20pt 0 8pt;
+          padding-bottom: 4pt;
+          border-bottom: 1px solid #d9b8ba;
+          font-size: 15pt;
+        }
+        .doc-export h3 { margin: 15pt 0 6pt; font-size: 12pt; }
+        .doc-export h4 { margin: 12pt 0 5pt; font-size: 11pt; }
+        .doc-export h5, .doc-export h6 { margin: 10pt 0 5pt; font-size: 10pt; }
+        .doc-export p { margin: 0 0 8pt; }
+        .doc-export ul, .doc-export ol { margin: 4pt 0 10pt; padding-left: 20pt; }
+        .doc-export li { margin: 0 0 3pt; }
+        .doc-export .text-muted { color: #59666f !important; }
+        .doc-export .container-fluid > .card-header {
+          display: block;
+          margin-bottom: 12pt;
+          padding: 0 0 9pt;
+          border: 0;
+          border-bottom: 2px solid #a34a50;
+          background: #fff;
+        }
+        .doc-export .container-fluid > .border-bottom {
+          margin-bottom: 12pt !important;
+          padding-bottom: 9pt !important;
+          border-bottom: 2px solid #a34a50 !important;
+        }
+        .doc-export .container-fluid > .border-bottom h4 {
+          margin: 0 0 4pt;
+          font-size: 19pt;
+        }
+        .doc-export .badge {
+          display: inline-block;
+          padding: 3pt 6pt;
+          border: 1px solid #d9b8ba;
+          border-radius: 3pt;
+          color: #7d242b;
+          background: #f9eeee;
+          font-size: 8pt;
+          font-weight: 600;
+        }
+        .doc-export .card {
+          display: block;
+          margin: 0 0 12pt;
+          border: 1px solid #d5dbe3;
+          border-radius: 5px;
+          background: #fff;
+          box-shadow: none !important;
+          break-inside: avoid;
+          page-break-inside: avoid;
+        }
+        .doc-export .card-header {
+          padding: 6pt 8pt;
+          border-bottom: 1px solid #d5dbe3;
+          background: #f2f5f8;
+          font-weight: 700;
+        }
+        .doc-export .card-body { padding: 8pt 9pt; }
+        .doc-export .alert {
+          margin: 0 0 12pt;
+          padding: 8pt 10pt;
+          border: 1px solid #d5dbe3;
+          border-left: 3px solid #7d242b !important;
+          border-radius: 4px;
+          background: #f7f8fa;
+          break-inside: avoid;
+          page-break-inside: avoid;
+        }
+        .doc-export .table-responsive { width: 100%; overflow: visible !important; }
+        .doc-export table {
+          width: 100%;
+          margin: 5pt 0 11pt;
+          border-collapse: collapse;
+          table-layout: auto;
+          font-size: 8.5pt;
+        }
+        .doc-export th, .doc-export td {
+          padding: 4pt 5pt;
+          border: 1px solid #cbd5e1;
+          text-align: left;
+          vertical-align: top;
+          overflow-wrap: anywhere;
+        }
+        .doc-export th { background: #edf1f5; font-weight: 700; }
+        .doc-export tbody tr:nth-child(even) { background: #f8fafc; }
+        .doc-export thead { display: table-header-group; }
+        .doc-export tfoot { display: table-footer-group; }
+        .doc-export tr { break-inside: avoid; page-break-inside: avoid; }
+        .doc-export img { max-width: 100%; height: auto; }
+        .doc-export a { color: #540b0e; overflow-wrap: anywhere; }
+        .doc-export blockquote {
+          margin: 8pt 0;
+          padding: 4pt 10pt;
+          border-left: 3px solid #a34a50;
+          color: #46535c;
+        }
+        .doc-export code, .doc-export pre {
+          font-family: Consolas, monospace;
+          font-size: 8.5pt;
+        }
+        .doc-export pre {
+          padding: 8pt;
+          border: 1px solid #d5dbe3;
+          background: #f7f8fa;
+          white-space: pre-wrap;
+          overflow-wrap: anywhere;
+        }
+        .doc-page-break {
+          display: block;
+          height: 0;
+          break-before: page;
+          page-break-before: always;
+        }
+        @media print {
+          a { text-decoration: none; }
+          .doc-export .card, .doc-export .alert { box-shadow: none !important; }
+        }
+      "))
+    ),
+    htmltools::tags$body(htmltools::tags$main(class = "doc-export", content))
+  )
+
+  htmltools::save_html(
+    document,
+    file = html_path,
+    libdir = file.path(export_dir, "assets")
+  )
+
+  html_doc <- xml2::read_html(html_path)
+  controls <- xml2::xml_find_all(
+    html_doc,
+    "//*[contains(concat(' ', normalize-space(@class), ' '), ' doc-download-controls ')]"
+  )
+  xml2::xml_remove(controls)
+  xml2::write_html(html_doc, file = html_path)
+
+  if (identical(format, "md")) {
+    rmarkdown::pandoc_convert(
+      input = html_path,
+      to = "gfm",
+      output = file,
+      options = "--wrap=none"
+    )
+  } else {
+    browser <- chromote::ChromoteSession$new()
+    on.exit(browser$close(), add = TRUE)
+    html_url <- paste0(
+      "file:///",
+      normalizePath(html_path, winslash = "/", mustWork = TRUE)
+    )
+    browser$Page$navigate(url = html_url)
+    browser$Runtime$evaluate(
+      expression = paste0(
+        "new Promise(resolve => {",
+        "const ready = () => document.fonts.ready.then(() => ",
+        "requestAnimationFrame(() => requestAnimationFrame(resolve)));",
+        "if (document.readyState === 'complete') ready();",
+        "else window.addEventListener('load', ready, { once: true });",
+        "})"
+      ),
+      awaitPromise = TRUE,
+      returnByValue = TRUE
+    )
+    pdf <- browser$Page$printToPDF(
+      printBackground = TRUE,
+      preferCSSPageSize = TRUE,
+      displayHeaderFooter = FALSE
+    )
+    writeBin(base64enc::base64decode(pdf$data), file)
+  }
+}
+
 ### ==========================================================================
 ### 3. PROJECTION MODULE DOCUMENTATION
 ### ==========================================================================
 
-projection_info_ui <- tags$div(
+projection_info_content <- tags$div(
   class = "container-fluid py-3 px-3",
   style = "max-height: calc(100vh - 180px); overflow-y: auto;",
   
@@ -417,12 +983,91 @@ projection_info_ui <- tags$div(
   ))
 )
 
+projection_info_ui <- doc_page_card(projection_info_content, key = "projection")
+projection_info_export_ui <- projection_info_content
+
 
 ### ==========================================================================
 ### 4. ECONOMIC TRADE-OFF MODULE DOCUMENTATION
 ### ==========================================================================
 
-economic_info_ui <- tags$div(
+npv_lookup_overview <- function() {
+  preferred_order <- c(
+    "Natural forest", "Secondary forest", "Oil palm",
+    "Annual cropland", "Paddy or rice field", "Perennial tree crops",
+    "Homegarden", "Agroforestry", "Pasture or grassland",
+    "Social forestry", "Timber plantation", "Agriculture"
+  )
+  lookup <- npv_general_lookup[
+    match(preferred_order[preferred_order %in% npv_general_lookup$key], npv_general_lookup$key),
+    ,
+    drop = FALSE
+  ]
+  table_rows <- lapply(seq_len(nrow(lookup)), function(i) {
+    tags$tr(
+      tags$th(scope = "row", lookup$key[[i]]),
+      tags$td(formatC(lookup$default[[i]], format = "f", digits = 2)),
+      tags$td(paste0(
+        formatC(lookup$minimum[[i]], format = "f", digits = 2),
+        "–",
+        formatC(lookup$maximum[[i]], format = "f", digits = 2)
+      )),
+      tags$td(lookup$references[[i]]),
+      tags$td(lookup$values_used[[i]]),
+      tags$td(
+        tags$span(lookup$basis[[i]]),
+        tags$div(class = "small text-muted mt-1", lookup$note[[i]]),
+        tags$details(
+          class = "small mt-1",
+          tags$summary("Source values and assumptions"),
+          tags$div(class = "text-muted mt-1", lookup$source_details[[i]])
+        )
+      )
+    )
+  })
+
+  tags$section(
+    id = "npv-default-lookup",
+    class = "mb-4",
+    tags$h5(
+      class = "fw-bold text-dark mt-4 mb-2 d-flex align-items-center gap-2",
+      icon("table", class = "text-secondary"),
+      "General NPV Lookup (US$ ha⁻¹)"
+    ),
+    tags$p(
+      class = "small text-muted mb-2",
+      "Broad global median proxies assembled from published per-hectare NPV values. Each separately reported value or scenario contributes once; range-only results contribute one midpoint. Sources differ in discount rate, time horizon, price year, and private/social accounting basis, and values are not adjusted for inflation. These values are illustrative defaults, not locally calibrated estimates. Prioritize local evidence and review the published sources before use."
+    ),
+    tags$div(
+      class = "table-responsive border rounded",
+      tags$table(
+        class = "table table-sm table-striped table-bordered align-middle mb-0",
+        style = "font-size: 0.8rem;",
+        tags$thead(tags$tr(
+          tags$th("Lookup class"),
+          tags$th("Median default (US$ ha⁻¹)"),
+          tags$th("Reference range"),
+          tags$th("Source references"),
+          tags$th("Values used"),
+          tags$th("Basis / notes")
+        )),
+        tags$tbody(table_rows)
+      )
+    ),
+    tags$p(
+      class = "small text-muted mt-2 mb-0",
+      "The broad Agriculture row pools distinct crop and agroforestry systems. A source's sensitivity scenarios are observations for this proxy, not independent studies; source counts show distinct references, not statistical independence. See ",
+      tags$a(
+        href = "#",
+        onclick = "Shiny.setInputValue('npv_view_reference_doc_link', Date.now(), {priority: 'event'}); return false;",
+        "Land Use NPV References"
+      ),
+      " for published values, assumptions, and source links."
+    )
+  )
+}
+
+economic_info_content <- tags$div(
   class = "container-fluid py-3 px-3",
   style = "max-height: calc(100vh - 180px); overflow-y: auto;",
   
@@ -443,6 +1088,8 @@ economic_info_ui <- tags$div(
     "unit of emission reduction ($/t CO₂e), it constructs an ", tags$strong("Abatement Cost Curve (Opportunity Cost Curve)"), " ",
     "to identify cost-effective mitigation options and calculate required compensation incentives."
   ),
+
+  npv_lookup_overview(),
   
   tags$h5(class = "fw-bold text-dark mt-4 mb-3 d-flex align-items-center gap-2", icon("layer-group", class = "text-secondary"), "Core Concepts & Workflows"),
   
@@ -498,14 +1145,22 @@ economic_info_ui <- tags$div(
     title = "Opportunity Cost of Emission Avoidance (Abatement Cost)",
     formula_html = tags$div(
       tags$div("Opportunity Cost", tags$sub("i,j"), " = ", tags$span(style = "border-bottom: 1px solid black; padding-bottom: 2px;", "ΔNPV", tags$sub("i,j")), " / ", tags$span("I", tags$sub("i,j")), "  ($ / t CO", tags$sub("2"), "e)"),
-      tags$div(style = "font-size: 0.95rem; margin-top: 6px; color: #555;", "Opportunity Cost", tags$sub("i,j"), " = ", tags$span(style = "border-bottom: 1px solid black; padding-bottom: 2px;", "(NPV", tags$sub("j"), " - NPV", tags$sub("i"), " + NPV", tags$sub("conversion"), ")"), " / ", tags$span("[(C", tags$sub("i"), " - C", tags$sub("j"), ") × 44/12 + F", tags$sub("i,j"), " × T]"))
+      tags$div(style = "font-size: 0.95rem; margin-top: 6px; color: #555;", 
+        "Opportunity Cost", tags$sub("i,j"), " = ", 
+        tags$span(style = "border-bottom: 1px solid black; padding-bottom: 2px;", "(NPV", tags$sub("j"), " - NPV", tags$sub("i"), " + NPV", tags$sub("conversion"), ")"), 
+        " / ", 
+        tags$span("[(C", tags$sub("i"), " - C", tags$sub("j"), ") × 44/12 + ", tags$span(style = "border-bottom: 1px solid #777; padding-bottom: 1px;", "(F", tags$sub("i"), " + F", tags$sub("j"), ")"), " / 2 × T]")
+      )
     ),
-    explanation = "Calculates the compensation required per ton of CO₂e to make land users indifferent between converting forest land or preserving it under REDD+.",
+    explanation = "Calculates the compensation required per ton of CO₂e to make land users indifferent between converting forest land or preserving it under REDD+. Emission intensity accounts for both biomass carbon stock changes and recurring non-biomass GHG flux emissions (e.g. peat drainage, soil oxidation), with the flux factor over the transition period computed as the average between the initial and final land cover classes.",
     var_table = data.frame(
-      Var = c("ΔNPV_i,j", "I_i,j", "NPV_conversion", "Threshold Price (P*)"),
+      Var = c("ΔNPV_i,j", "I_i,j", "C_i, C_j", "F_i, F_j", "T", "NPV_conversion", "Threshold Price (P*)"),
       Desc = c(
         "Net gain in profitability ($ ha⁻¹) from converting land cover i to land cover j",
-        "Emission intensity (t CO₂e ha⁻¹) generated by transition i to j",
+        "Total emission intensity (t CO₂e ha⁻¹) combining carbon stock changes and GHG flux emissions",
+        "Biomass carbon stock (t C ha⁻¹) of initial land cover i and final land cover j",
+        "Annual GHG flux emission factor (t CO₂e ha⁻¹ yr⁻¹) of land cover i and land cover j (e.g. peat oxidation)",
+        "Duration of the observation or projection period in years (T)",
         "One-time net benefit ($ ha⁻¹) obtained during initial land clearing (e.g. commercial timber sales)",
         "Carbon price ($/t CO₂e) above which transitions are considered unavoidable without higher incentives"
       ),
@@ -520,6 +1175,23 @@ economic_info_ui <- tags$div(
     "van Noordwijk M, Dewi S, Suyanto, Minang P, White D, Robiglio V, Hoang MH, Ekadinata A, Mulia R, Harja D. (2011). Abatement cost curves relating past greenhouse gas emissions to the economic gains they allowed. Project Report. ICRAF Southeast Asia, Bogor, Indonesia.",
     "Stern N. (2007). The Economics of Climate Change: The Stern Review. Cambridge University Press, Cambridge, UK. 692p."
   ))
+)
+
+economic_info_ui <- doc_page_card(
+  economic_info_content,
+  key = "economic",
+  additional_tabs = list(
+    nav_panel(
+      "Land Use NPV References",
+      customIncludeMarkdown("docs/files/Land_Use_NPV_References.md")
+    )
+  )
+)
+
+economic_info_export_ui <- tagList(
+  economic_info_content,
+  tags$div(class = "doc-page-break"),
+  customIncludeMarkdown("docs/files/Land_Use_NPV_References.md")
 )
 
 

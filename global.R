@@ -110,6 +110,20 @@ if (!exists("navset_underline", mode = "function")) {
   }
 }
 
+if (!exists("toolbar_input_select", mode = "function")) {
+  toolbar_input_select <- function(id, label = NULL, choices = NULL, selected = NULL, width = NULL, ...) {
+    shiny::selectInput(id, label = label, choices = choices, selected = selected, width = width, ...)
+  }
+}
+
+if (!exists("update_toolbar_input_select", mode = "function")) {
+  update_toolbar_input_select <- function(id, choices = NULL, selected = NULL, session = shiny::getDefaultReactiveDomain()) {
+    tryCatch({
+      shiny::updateSelectInput(session, id, choices = choices, selected = selected)
+    }, error = function(e) NULL)
+  }
+}
+
 #' Create Toolbar Input Button
 #' 
 #' Constructs an action button styled specifically for bslib card toolbars and headers,
@@ -404,6 +418,14 @@ if (!exists("abacostCurve", mode = "function")) {
 # Source abacus projection helpers
 if (file.exists("R/abacus_projection.R")) {
   source("R/abacus_projection.R")
+}
+
+if (file.exists("R/carbon_stock_lookup.R")) {
+  source("R/carbon_stock_lookup.R")
+}
+
+if (file.exists("R/npv_lookup.R")) {
+  source("R/npv_lookup.R")
 }
 
 # Source abacus module documentation views
@@ -1080,19 +1102,47 @@ map_factor_to_numeric <- function(map) {
 #' Calculate Single Pixel Area in Hectares
 #' 
 #' Computes the surface area of a single grid cell in hectares from raster dimension deltas.
+#' Handles both projected CRS (meters) and geographic CRS (degrees / WGS84).
 #' 
-#' @param m A stars raster object with projected coordinates (meters).
-#' @return Numeric pixel area in hectares (ha), or NA_real_ if unprojected/invalid.
+#' @param m A stars raster object.
+#' @return Numeric pixel area in hectares (ha), or NA_real_ if invalid.
 pixel_ha <- function(m) {
   if (is.null(m) || !inherits(m, "stars")) return(NA_real_)
-  crs_obj <- tryCatch(sf::st_crs(m), error = function(e) NA)
-  if (is.na(crs_obj) || sf::st_is_longlat(crs_obj)) return(NA_real_)
   dims <- tryCatch(stars::st_dimensions(m), error = function(e) NULL)
+  if (is.null(dims)) dims <- attr(m, "dimensions")
   if (is.null(dims) || is.null(dims[["x"]]) || is.null(dims[["y"]])) return(NA_real_)
   dx <- abs(dims[["x"]]$delta)
   dy <- abs(dims[["y"]]$delta)
   if (is.na(dx) || is.na(dy) || dx <= 0 || dy <= 0) return(NA_real_)
-  (dx * dy) / 10000   # m² → ha
+
+  crs_obj <- tryCatch(sf::st_crs(m), error = function(e) NA)
+  refsys <- if (is.null(dims[["x"]]$refsys)) crs_obj else dims[["x"]]$refsys
+
+  is_ll <- FALSE
+  if (!is.na(crs_obj)) {
+    is_ll <- tryCatch(sf::st_is_longlat(crs_obj), error = function(e) FALSE)
+  }
+  if (!is_ll && !is.null(refsys)) {
+    ref_txt <- paste(refsys$input, refsys$wkt, collapse = " ")
+    is_ll <- grepl("degree|longlat|latlong|4326|wgs ?84", ref_txt, ignore.case = TRUE)
+  }
+
+  if (is_ll) {
+    # Geographic CRS (degrees): approximate cell dimensions in meters using mean latitude
+    # 1 deg lat ~ 111,320 m; 1 deg lon ~ 111,320 m * cos(lat)
+    y_off <- dims[["y"]]$offset
+    y_delta <- dims[["y"]]$delta
+    y_to <- dims[["y"]]$to
+    mean_lat <- 0
+    if (!is.null(y_off) && !is.null(y_delta) && !is.null(y_to) && !is.na(y_off)) {
+      mean_lat <- as.numeric(y_off) + (as.numeric(y_to) * as.numeric(y_delta)) / 2
+    }
+    dx_m <- dx * 111320 * cos(as.numeric(mean_lat) * pi / 180)
+    dy_m <- dy * 111320
+    return((dx_m * dy_m) / 10000)
+  }
+
+  (dx * dy) / 10000   # Projected: m² → ha
 }
 
 #' Reclassify Raster Cell Values
@@ -1153,13 +1203,18 @@ per_ha_unit <- function(prefix = "", suffix = "") {
 #' @param b Fallback value.
 #' @return Either `a` or `b`.
 `%||%` <- function(a, b) {
-  if (!is.null(a) && length(a) > 0 && nzchar(as.character(a)[1])) a else b
+  if (is.null(a) || length(a) == 0L) return(b)
+  if (is.character(a)) {
+    if (nzchar(a[1])) a else b
+  } else {
+    a
+  }
 }
 
 #' Create ZIP Archive from Directory
-#' 
-#' Compresses a directory into a ZIP archive using the fastest available system utility
-#' (Windows tar -> PowerShell Compress-Archive -> utils::zip fallback).
+#'
+#' Compresses a directory into a ZIP archive using the fastest available utility
+#' (zip::zip -> PowerShell Compress-Archive -> utils::zip fallback).
 #' 
 #' @param zipfile Destination path for the .zip archive.
 #' @param source_dir Source directory whose contents will be archived.
@@ -1168,29 +1223,34 @@ create_zip_file <- function(zipfile, source_dir) {
   zipfile <- normalizePath(zipfile, winslash = '/', mustWork = FALSE)
   source_dir <- normalizePath(source_dir, winslash = '/', mustWork = TRUE)
   if (file.exists(zipfile)) unlink(zipfile)
-  
-  # 1. Try Windows built-in tar
-  tar_bin <- Sys.which('tar')
-  if (nzchar(tar_bin)) {
-    cmd <- paste('tar -a -c -f', shQuote(zipfile), '-C', shQuote(source_dir), '.')
-    res <- tryCatch(system(cmd, ignore.stdout = TRUE, ignore.stderr = TRUE), error = function(e) 1)
-    if (res == 0 && file.exists(zipfile) && file.size(zipfile) > 0) return(TRUE)
+
+  files_to_zip <- list.files(source_dir, all.files = FALSE, recursive = TRUE)
+  if (length(files_to_zip) == 0L) return(FALSE)
+
+  # 1. Primary: Use 'zip' package (standard, fast C-based PKZIP archive, 100% Windows Explorer compatible)
+  if (requireNamespace("zip", quietly = TRUE)) {
+    res <- tryCatch({
+      zip::zip(zipfile = zipfile, files = files_to_zip, root = source_dir)
+      0L
+    }, error = function(e) 1L)
+    if (res == 0L && file.exists(zipfile) && file.size(zipfile) > 0) return(TRUE)
   }
-  
-  # 2. Try PowerShell Compress-Archive
-  ps_cmd <- sprintf(
-    'powershell -NoProfile -Command "Compress-Archive -Path \'%s/*\' -DestinationPath \'%s\' -Force"',
-    gsub('/', '\\\\', source_dir),
-    gsub('/', '\\\\', zipfile)
-  )
-  res <- tryCatch(system(ps_cmd, ignore.stdout = TRUE, ignore.stderr = TRUE), error = function(e) 1)
-  if (res == 0 && file.exists(zipfile) && file.size(zipfile) > 0) return(TRUE)
-  
-  # 3. Fallback to utils::zip
+
+  # 2. Fallback: PowerShell Compress-Archive (native Windows utility, fully Windows Explorer compatible)
+  if (.Platform$OS.type == "windows") {
+    ps_cmd <- sprintf(
+      'powershell -NoProfile -Command "Compress-Archive -Path \'%s/*\' -DestinationPath \'%s\' -Force"',
+      gsub('/', '\\\\', source_dir),
+      gsub('/', '\\\\', zipfile)
+    )
+    res <- tryCatch(system(ps_cmd, ignore.stdout = TRUE, ignore.stderr = TRUE), error = function(e) 1L)
+    if (res == 0L && file.exists(zipfile) && file.size(zipfile) > 0) return(TRUE)
+  }
+
+  # 3. Fallback: utils::zip
   old_wd <- getwd()
   setwd(source_dir)
   on.exit(setwd(old_wd), add = TRUE)
-  files_to_zip <- list.files('.', all.files = FALSE, recursive = TRUE)
-  res <- tryCatch(utils::zip(zipfile, files = files_to_zip), error = function(e) 1)
+  res <- tryCatch(utils::zip(zipfile, files = files_to_zip), error = function(e) 1L)
   file.exists(zipfile) && file.size(zipfile) > 0
 }
