@@ -3,8 +3,6 @@ layout: home
 title: REDD-Abacus 2 Documentation
 ---
 
-# REDD-Abacus 2 Documentation
-
 REDD-Abacus 2 is a Shiny application for analyzing land-cover change, greenhouse-gas emissions, projections, and economic trade-offs.
 
 - [About REDD-Abacus 2]({{ '/about/' | relative_url }})
