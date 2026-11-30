@@ -48,10 +48,13 @@ The conversion-cost matrix uses land-cover IDs for its row and column headings. 
 | **Carbon stock** | Carbon stored per unit area, commonly in t C/ha |
 | **Emission intensity** | Emissions or removals per unit area, commonly in t CO2e/ha |
 | **Flux factor** | Annual GHG emissions per unit area for a specified class/zone |
+| **Land-use transition** | A change from a starting land-cover class to a destination class between dates |
 | **Land-cover class ID (`lc_id`)** | Numeric code stored in a categorical land-cover map |
+| **Markov transition matrix (`P`)** | Matrix of probabilities describing transitions from each starting class to destination classes |
 | **NPV** | Net present value of a land-use system per hectare, based on a specified discounting and price basis |
 | **Project archive** | Exported ZIP that restores a project, including spatial data and saved parameters |
 | **Reference level / baseline** | Historical-transition-based trajectory used for comparison with intervention scenarios |
+| **Time-averaged carbon stock** | Average carbon stock over a crop or land-use cycle, where that estimate is available |
 | **Zonation** | A spatial layer used to divide the study area into zones for analysis or reporting |
 
 ## Units and sign conventions
@@ -61,6 +64,7 @@ The conversion-cost matrix uses land-cover IDs for its row and column headings. 
 - Annual flux factor: t CO2e/ha/year.
 - NPV and conversion values: currency/ha; record the currency and basis used.
 - Biomass stock decrease produces positive emissions; stock increase produces negative emissions/removals.
+- In projection comparisons, a negative scenario-minus-baseline deviation indicates lower cumulative emissions than the baseline.
 - In the conversion matrix, positive values are net revenues and negative values are costs.
 
 If a source reports another unit, convert it before importing and preserve the original value and conversion method in your project notes.

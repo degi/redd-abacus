@@ -613,9 +613,9 @@ emission_info_ui <- local({
   tabs <- navset_card_tab(
     id = "emission_info_subtabs",
     nav_panel("Overview", emission_info_overview),
-    nav_panel("Carbon Stock Reference", customIncludeMarkdown("docs/files/Carbon_Stock_Reference.md")),
-    nav_panel("Peat GHG Flux Factors", customIncludeMarkdown("docs/files/Peat_GHG_Flux_Factors.md")),
-    nav_panel("Mineral Soil GHG Flux Factors", customIncludeMarkdown("docs/files/Mineral_Soil_GHG_Flux_Factors.md"))
+    nav_panel("Carbon Stock Reference", customIncludeMarkdown("docs/ref/Carbon_Stock_Reference.md")),
+    nav_panel("Peat GHG Flux Factors", customIncludeMarkdown("docs/ref/Peat_GHG_Flux_Factors.md")),
+    nav_panel("Mineral Soil GHG Flux Factors", customIncludeMarkdown("docs/ref/Mineral_Soil_GHG_Flux_Factors.md"))
   )
 
   tabs$children[[1]] <- htmltools::tagAppendAttributes(
@@ -631,11 +631,11 @@ emission_info_ui <- local({
 emission_info_export_ui <- tagList(
   emission_info_overview,
   tags$div(class = "doc-page-break"),
-  customIncludeMarkdown("docs/files/Carbon_Stock_Reference.md"),
+  customIncludeMarkdown("docs/ref/Carbon_Stock_Reference.md"),
   tags$div(class = "doc-page-break"),
-  customIncludeMarkdown("docs/files/Peat_GHG_Flux_Factors.md"),
+  customIncludeMarkdown("docs/ref/Peat_GHG_Flux_Factors.md"),
   tags$div(class = "doc-page-break"),
-  customIncludeMarkdown("docs/files/Mineral_Soil_GHG_Flux_Factors.md")
+  customIncludeMarkdown("docs/ref/Mineral_Soil_GHG_Flux_Factors.md")
 )
 
 write_documentation_download <- function(content, title, file, format = c("md", "pdf")) {
@@ -1183,7 +1183,7 @@ economic_info_ui <- doc_page_card(
   additional_tabs = list(
     nav_panel(
       "Land Use NPV References",
-      customIncludeMarkdown("docs/files/Land_Use_NPV_References.md")
+      customIncludeMarkdown("docs/ref/Land_Use_NPV_References.md")
     )
   )
 )
@@ -1191,7 +1191,7 @@ economic_info_ui <- doc_page_card(
 economic_info_export_ui <- tagList(
   economic_info_content,
   tags$div(class = "doc-page-break"),
-  customIncludeMarkdown("docs/files/Land_Use_NPV_References.md")
+  customIncludeMarkdown("docs/ref/Land_Use_NPV_References.md")
 )
 
 

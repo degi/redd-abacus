@@ -1,63 +1,112 @@
 ---
 layout: page
-title: Methods and Assumptions
+title: Methods and Calculations
 permalink: /background/
 ---
 
-# Methods and Assumptions
+# Methods and Calculations
 
-This page summarizes the principal calculations described in the REDD-Abacus 2 interface and documentation. See the [user manual]({{ '/manual/' | relative_url }}) for step-by-step operation and the relevant in-app Documentation sub-tab for module-specific detail.
+This page explains the main calculations documented in the REDD-Abacus 2 interface. Use the [user manual]({{ '/manual/' | relative_url }}) for current operating instructions and the [data appendix]({{ '/appendix/' | relative_url }}) for input formats and units.
 
-## Land-cover change
+## Analysis workflow and historical context
 
-Categorical maps represent the land-cover class at each mapped time. The app compares selected maps to summarize class areas and transitions, optionally by zonation. The quality of later results depends on consistent class IDs, comparable spatial coverage, and suitable map alignment.
+The application links four stages: land-cover change analysis, emissions accounting, scenario projection, and economic comparison. This carries forward useful Abacus SP concepts such as Analysis of Land Use and Cover Trajectory (ALUCT), spatial zonation, time-averaged carbon stocks, opportunity cost, and scenario simulation. The legacy manual is a methodological reference only; its installation steps, interface, and output procedures describe older software.
 
-Transition areas are the spatial basis for historical emissions and economic comparisons. A transition table does not by itself explain why a transition occurred or whether it will continue.
+## Land-cover change and transition probabilities
+
+Categorical land-cover maps provide class areas at each mapped date. The app compares selected maps to summarize class areas and transitions, optionally by zone. Consistent class IDs and legends are essential; verify map years, extent, resolution, and alignment before interpreting the comparisons. A transition table describes observed change, but does not establish its cause or guarantee that it will continue.
+
+For a transition from class *i* to class *j*, the transition probability is the fraction of the area in class *i* at the first date that is class *j* at the second date:
+
+```text
+P(i,j) = area(i at t1 → j at t2) / area(i at t1)
+```
+
+Rows of `P` represent starting classes and columns represent destination classes. When a multi-year observed probability is expressed as an annualized rate over `T` years, the documented conversion is:
+
+```text
+annual rate = 1 - (1 - P(i,j))^(1/T)
+```
+
+Zonation lets the analysis distinguish spatial areas such as peat and mineral soils. Check the zone map and its class values against the study area; zone definitions affect which land-cover transitions and emission factors contribute to each result.
 
 ## Biomass carbon-stock change
 
-For transition from land-cover class *i* to *j*, the carbon-stock difference is converted to CO2 equivalent:
+For a transition from class *i* to class *j*, biomass carbon-stock change is converted to carbon dioxide equivalent:
 
 ```text
-Emission intensity (t CO2e/ha) = (C_i - C_j) × 44/12
+I_biomass(i,j) = (C_i - C_j) × 44/12
 ```
 
-Total emissions are the intensity multiplied by the area of that transition. `C_i` and `C_j` are carbon stocks in t C/ha. A positive result indicates a decrease in stock and emissions; a negative result indicates an increase in stock and removals.
+`C_i` and `C_j` are carbon stocks in t C/ha; `I_biomass` is emission intensity in t CO2e/ha. A positive value indicates a stock decrease and emissions; a negative value indicates a stock increase and removals. Total emissions or removals are calculated over the area of each transition.
 
-This calculation is only as comparable as its stock inputs. Carbon pools, region, stand age/rotation basis, and measurement methods should be consistent between the before and after classes. Avoid adding soil, peat, deadwood, or litter values if they are already included in the stock estimates.
+The current module documents above-ground and below-ground biomass stocks, including time-averaged stock values where the source provides them. If a reference provides only above-ground biomass, the app's documented fallback estimates total biomass using a below-ground-to-above-ground ratio of 0.25. Treat that fallback as an assumption, not a local measurement. Keep pools, region, stand age or rotation basis, and measurement methods comparable; do not add pools already included in a total.
 
-## Annual greenhouse-gas fluxes
+## Annual non-biomass GHG fluxes
 
-Non-biomass fluxes use an annual factor for the applicable land-cover class and, if specified, zone. The app applies the factor over the selected interval and associates it with the relevant area. The factor and interval must use compatible units and accounting boundaries. Cite the source and confirm that it applies to the study location and conditions.
+Flux factors represent recurring emissions such as peat oxidation, fertilizer N2O, or wetland CH4. The factor must match the applicable land-cover class, zone, period, and source. In the documented calculation, overlapping applicable rows within one source are averaged for a pixel; factors from separate active sources are then summed.
 
-The combined-emissions result adds the included flux component(s) to biomass-change emissions. It should not be read as a complete GHG inventory unless all required gases, pools, and sources are represented.
+For a transition period of `T` years, the flux intensity is calculated from the mean of the applicable annual factors at the initial and final land-cover classes:
 
-## Land-cover projections
+```text
+I_flux = ((EF_at_t1 + EF_at_t2) / 2) × T
+```
 
-The core projection iterates the land-cover distribution using a transition-probability matrix:
+Here, `EF` is in t CO2e/ha/year and `I_flux` is in t CO2e/ha over the transition period. Confirm that the factor's time basis and gases align with the analysis interval and accounting boundary.
+
+The combined pixel-level intensity adds biomass change and flux emissions:
+
+```text
+I_total = I_biomass + I_flux
+```
+
+Landscape totals integrate the relevant pixel intensities over area. The result is not a complete GHG inventory unless all required gases, pools, and sources are represented.
+
+## Reference and intervention projections
+
+The projection module iterates land-cover areas with a transition-probability matrix:
 
 ```text
 L(t + 1) = L(t) × P
 ```
 
-`L(t)` is the class distribution at time step `t`, and `P` contains transition probabilities. Reference projections extend assumptions derived from observed transitions. Intervention scenarios modify transition assumptions, which are normalized where needed. Projected outcomes are conditional on those assumptions and are not predictions of future policy or land use.
+`L(t)` is a row vector of areas by land-cover class, and `P` is the transition matrix. Reference or business-as-usual trajectories extend the transition assumptions used for the baseline. Intervention scenarios change transition probabilities and may apply zonation or carbon-stock settings; scenario rows are normalized where needed.
 
-## Opportunity and abatement costs
-
-The abatement-cost curve combines transition areas and emission intensities with the difference in NPV between land uses and any supplied conversion value. A simplified transition cost per unit of avoided emissions is:
+Projected cumulative emissions sum emissions over projection periods. The documented scenario comparison is:
 
 ```text
-Abatement cost ($/t CO2e) =
-  (NPV_after - NPV_before + conversion value) / emission intensity
+emission deviation = scenario cumulative emissions - baseline cumulative emissions
+offset (%) = emission deviation / abs(baseline cumulative emissions) × 100
 ```
 
-The exact interpretation depends on the application's selected mode and sign convention. NPV values must be per hectare and should have compatible currency, discounting, time horizon, and price-year assumptions. A positive conversion-matrix value is a net revenue; a negative value is a cost.
+A negative deviation or offset indicates lower emissions or a larger sink than the baseline; a positive value indicates higher emissions or a smaller sink. These are conditional scenario comparisons, not predictions of future policy or land use.
 
-The default NPV lookup summarizes published values as broad proxies. It does not harmonize discount rates, time horizons, accounting bases, or inflation years. Use local estimates where available and review the cited source before reporting results.
+## NPV and abatement-cost analysis
 
-## References for detailed methods
+Net present value (NPV) is the discounted value of benefits minus costs over the analysis horizon:
 
-- [Carbon stock reference tables](https://github.com/degi/redd-abacus/blob/main/docs/files/Carbon_Stock_Reference.md)
-- [Land-use NPV reference tables](https://github.com/degi/redd-abacus/blob/main/docs/files/Land_Use_NPV_References.md)
-- [Peat GHG flux factors](https://github.com/degi/redd-abacus/blob/main/docs/files/Peat_GHG_Flux_Factors.md)
-- [Mineral-soil GHG flux factors](https://github.com/degi/redd-abacus/blob/main/docs/files/Mineral_Soil_GHG_Flux_Factors.md)
+```text
+NPV = sum from t = 0 to n of (B_t - C_t) / (1 + r)^t
+```
+
+`B_t` and `C_t` are benefits and costs in year `t`; `r` is the real discount rate. The module reports land-use NPV per hectare. Record currency, price year, discount rate, time horizon, and accounting stance (for example, private or social) so that compared values use compatible assumptions.
+
+For a transition from *i* to *j*, the documented opportunity cost per tonne is:
+
+```text
+abatement cost ($/t CO2e) =
+  (NPV_j - NPV_i + conversion value) / emission intensity(i,j)
+```
+
+The emission intensity used in this comparison may include biomass stock change and recurring fluxes over the transition period. Conversion values are one-time per-hectare amounts: positive values are net revenues and negative values are costs. The abatement-cost curve relates transition emission reductions to these per-tonne costs; interpret the sign and direction in the context of the selected transition and accounting perspective.
+
+Default NPV and carbon-stock lookups summarize published estimates as broad proxies. They do not harmonize currencies, price years, discount rates, time horizons, accounting bases, or local conditions. Review source notes and use locally appropriate data where available. See the [carbon-stock reference]({{ '/ref/carbon-stock-reference/' | relative_url }}), [land-use NPV references]({{ '/ref/land-use-npv-references/' | relative_url }}), [peat flux factors]({{ '/ref/peat-ghg-flux-factors/' | relative_url }}), and [mineral-soil flux factors]({{ '/ref/mineral-soil-ghg-flux-factors/' | relative_url }}).
+
+## Methodological limits
+
+- Results depend on input map quality, class crosswalks, spatial coverage, and the selected period.
+- Transition rates and projection outcomes describe or extend assumptions; they do not prove causation or predict future outcomes.
+- Carbon-stock and flux estimates may omit pools, gases, or processes. State those exclusions when reporting results.
+- Scenario and abatement comparisons are only meaningful when their baselines, time horizons, units, and accounting assumptions are compatible.
+
+For full citations and the historical Abacus SP source, see [References and Citation]({{ '/references/' | relative_url }}).

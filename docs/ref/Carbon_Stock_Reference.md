@@ -1,7 +1,7 @@
 ---
 layout: page
 title: Carbon Stock Reference
-permalink: /files/carbon-stock-reference/
+permalink: /ref/carbon-stock-reference/
 ---
 
 # Carbon Stock Reference for REDD Abacus

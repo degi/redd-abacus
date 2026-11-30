@@ -11,7 +11,7 @@ url: "https://degi.github.io"
 baseurl: "/redd-abacus"
 
 include:
-  - files
+  - ref
 
 theme: minima
 
@@ -22,11 +22,11 @@ sass:
 minima:
   skin: classic
   nav_pages:
-    - about.md
     - manual.md
     - background.md
-    - references.md
     - appendix.md
+    - references.md
+    - about.md
   show_excerpts: false
   social_links:
     - title: REDD-Abacus repository on GitHub

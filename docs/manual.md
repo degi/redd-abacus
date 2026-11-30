@@ -12,8 +12,8 @@ The application is available at [degi.shinyapps.io/redd-abacus](https://degi.shi
 
 ## Contents
 
-- [Quick start: analyze the example data](#quick-start-analyze-the-example-data)
 - [Running the application](#running-the-application)
+- [Quick start: analyze the example data](#quick-start-analyze-the-example-data)
 - [How to work through the tabs](#how-to-work-through-the-tabs)
   - [Land Cover](#land-cover)
   - [Emission](#emission)
@@ -23,71 +23,6 @@ The application is available at [degi.shinyapps.io/redd-abacus](https://degi.shi
 - [Interpreting results and limitations](#interpreting-results-and-limitations)
 - [Troubleshooting](#troubleshooting)
 - [Related pages](#related-pages)
-
-## Quick start: analyze the example data
-
-This walkthrough uses the example Tanjung Jabung Barat maps for 1990 and 2024. The same sequence applies to your own categorical land-cover rasters.
-
-### Prepare the example files
-
-1. Download the [REDD-Abacus example project ZIP](https://github.com/degi/redd-abacus/raw/refs/heads/main/data/redd_abacus_project_example.zip) and extract it on your computer. The archive includes example carbon-stock and NPV tables.
-2. Download the example rasters: [tanjungjb_1990.tif](https://raw.githubusercontent.com/degi/redd-abacus/main/data/landcover/tanjungjb_1990.tif) and [tanjungjb_2024.tif](https://raw.githubusercontent.com/degi/redd-abacus/main/data/landcover/tanjungjb_2024.tif). Download the matching [landcover.csv legend](https://raw.githubusercontent.com/degi/redd-abacus/main/data/landcover/landcover.csv) as well.
-3. Keep the extracted archive tables and downloaded map/legend files together. You will upload the two rasters and legend individually in the next steps. Alternatively, the ZIP can be restored using **Options → Upload Project Archive (.zip)**.
-
-### Load maps and inspect changes
-
-1. Open REDD-Abacus and select **Land Cover → Land Cover Maps**.
-2. Add `tanjungjb_1990.tif`: drag it onto the upload area (or choose it), leave **Land cover map** selected, confirm the acquisition year is **1990**, and select **Add map**.
-3. Repeat with `tanjungjb_2024.tif`, checking the year is **2024**.
-4. In the **Land cover legend** card, open **Options → Import legend from CSV** and select `landcover.csv`. Confirm the class labels and colors now appear instead of generic class names.
-5. Select **Land Cover Changes**. Review the trend and the transition matrix for **1990 → 2024**. Switch between **Matrix** and **Bar**, and between area and rate where useful. Use the period controls if you want to compare a different pair of years.
-
-![Example Tanjung Jabung Barat land-cover maps for 1990 and 2024](./images/screenshot_1.png)
-
-*Example rasters displayed in Land Cover Maps.*
-
-![Example land-cover trend and 1990–2024 transition matrix](./images/screenshot_2.png)
-
-*The trend and transition table update from the selected maps.*
-
-### Calculate emissions
-
-1. Select **Emission → Carbon stock change emissions**. Confirm that the period is **1990 → 2024**.
-2. Load carbon stocks into **Carbon stocks by land cover class**. Either import `carbonstock.csv` from the extracted example archive using **Options → Import C-stock from CSV**, or use **Apply general reference defaults** in the Options menu.
-3. If applying defaults, review the confirmation and unmatched-class suggestions. Preserve existing local values where available; do not accept a guessed class match without checking it. Defaults are global estimates, not locally measured values.
-4. Review the emission-intensity map and summary. Check the gross emission, sequestration, and net values; these are driven by the selected maps, transition area, and carbon-stock table.
-5. Open **GHG flux emissions** to add any annual factors relevant to the study. For direct table import, use a CSV with `applies_to,efactor,source`. The archive's `other_emission.csv` uses expanded `zone_id,lc_id,efactor,source` columns; use the full archive restore for project state or convert/enter factors in the direct-upload format rather than uploading that file unchanged.
-6. Open **Combined emissions** to review biomass-change emissions together with the selected flux sources.
-
-![Carbon stocks and example-period emission summary](./images/screenshot_3.png)
-
-*Example-period carbon emissions after applying the lookup to eligible classes.*
-
-### Create and compare a projection scenario
-
-1. Select **Projection → Intervention scenarios**. If no scenario exists, the app opens the scenario setup form; otherwise select **Add**.
-2. Enter a scenario name and optional description.
-3. Choose the **Period (Land cover changes)** maps. For the example, use the historical period that you intend to use as the transition basis.
-4. Set **Number of iterations** to the desired projection length.
-5. Select any **Zonation maps** and **Flux emission sources** that should apply. Leave zonation unselected for an all-area scenario.
-6. Select **Add scenario**. The baseline and the new scenario appear in the scenario editor.
-7. Choose a zone and iteration/period in the editor. Review transition probabilities, and only change them where you have a documented intervention assumption.
-8. Select **Projection summary** to compare cumulative emissions across the available scenarios. Use the available filters to inspect net, positive, and negative emissions.
-
-### Compare economic trade-offs
-
-1. Select **Economic Trade-Off → Net Present Value**.
-2. Import `npv.csv` from the extracted example archive, or open **Options → Apply general reference defaults**. Use local per-hectare NPVs whenever available; check currency, discounting, time horizon, and price year before comparing values.
-3. Open **Abatement Cost Curve**. Select historical or projected mode, then choose the period, zone, scenario, and flux sources you want included.
-4. Review the curve and transition values. Conversion costs are optional; if used, they are one-time net revenue (+) or cost (−) per hectare. The **Initial Threshold** defaults to **5 $/tCO2**.
-
-### Save your work
-
-1. Select **Options** in the top navigation.
-2. Under **Download Project Archive (.zip)**, select the download button.
-3. Keep the ZIP as your working-project backup. The archive contains `project.rds` for restoring the full project state, as well as readable CSV/configuration files. Do not edit `project.rds` manually.
-
-Use the example data to learn the workflow, not as a substitute for checking whether the maps, default carbon values, flux factors, or economic assumptions are appropriate for your own analysis.
 
 ## Running the application
 
@@ -121,6 +56,71 @@ The app checks for its R package dependencies when it starts. If an automatic in
 
 Alternatively, run `Rscript run_abacus.R` from a terminal. That launcher uses `http://127.0.0.1:3838`. The simpler `run_app.R` launcher also starts the application from the current project folder.
 
+## Quick start: analyze the example data
+
+This walkthrough uses the example Tanjung Jabung Barat maps for 1990 and 2024. The same sequence applies to your own categorical land-cover rasters.
+
+Screenshots throughout this manual illustrate the app interface and example project; the selected years, values, and scenario settings may vary between views.
+
+### Prepare the example files
+
+1. Download the [REDD-Abacus example project ZIP](https://github.com/degi/redd-abacus/raw/refs/heads/main/data/redd_abacus_project_example.zip) and extract it on your computer. The archive includes example carbon-stock and NPV tables.
+2. Download the example rasters: [tanjungjb_1990.tif](https://raw.githubusercontent.com/degi/redd-abacus/main/data/landcover/tanjungjb_1990.tif) and [tanjungjb_2024.tif](https://raw.githubusercontent.com/degi/redd-abacus/main/data/landcover/tanjungjb_2024.tif). Download the matching [landcover.csv legend](https://raw.githubusercontent.com/degi/redd-abacus/main/data/landcover/landcover.csv) as well.
+3. Keep the extracted archive tables and downloaded map/legend files together. You will upload the two rasters and legend individually in the next steps. Alternatively, the ZIP can be restored using **Options → Upload Project Archive (.zip)**.
+
+### Load maps and inspect changes
+
+1. Open REDD-Abacus and select **Land Cover → Land Cover Maps**.
+2. Add `tanjungjb_1990.tif`: drag it onto the upload area (or choose it), leave **Land cover map** selected, confirm the acquisition year is **1990**, and select **Add map**.
+3. Repeat with `tanjungjb_2024.tif`, checking the year is **2024**.
+4. In the **Land cover legend** card, open **Options → Import legend from CSV** and select `landcover.csv`. Confirm the class labels and colors now appear instead of generic class names.
+5. Select **Land Cover Changes**. Review the trend and the transition matrix for **1990 → 2024**. Switch between **Matrix** and **Bar**, and between area and rate where useful. Use the period controls if you want to compare a different pair of years.
+
+![Example land-cover trend and transition matrix](./images/land-cover-trend-transition-matrix.png)
+{: width="900" }
+
+*The trend spans the available map years; the matrix shown is filtered to 2009–2024.*
+
+### Calculate emissions
+
+1. Select **Emission → Carbon stock change emissions**. Confirm that the period is **1990 → 2024**.
+2. Load carbon stocks into **Carbon stocks by land cover class**. Either import `carbonstock.csv` from the extracted example archive using **Options → Import C-stock from CSV**, or use **Apply general reference defaults** in the Options menu.
+3. If applying defaults, review the confirmation and unmatched-class suggestions. Preserve existing local values where available; do not accept a guessed class match without checking it. Defaults are global estimates, not locally measured values.
+4. Review the emission-intensity map and summary. Check the gross emission, sequestration, and net values; these are driven by the selected maps, transition area, and carbon-stock table.
+5. Open **GHG flux emissions** to add any annual factors relevant to the study. For direct table import, use a CSV with `applies_to,efactor,source`. The archive's `other_emission.csv` uses expanded `zone_id,lc_id,efactor,source` columns; use the full archive restore for project state or convert/enter factors in the direct-upload format rather than uploading that file unchanged.
+6. Open **Combined emissions** to review biomass-change emissions together with the selected flux sources.
+
+![Carbon stocks and carbon emission summary](./images/carbon-stock-change-emissions.png)
+{: width="900" }
+
+*Carbon-stock emissions for the selected 2009–2024 period.*
+
+### Create and compare a projection scenario
+
+1. Select **Projection → Intervention scenarios**. If no scenario exists, the app opens the scenario setup form; otherwise select **Add**.
+2. Enter a scenario name and optional description.
+3. Choose the **Period (Land cover changes)** maps. For the example, use the historical period that you intend to use as the transition basis.
+4. Set **Number of iterations** to the desired projection length.
+5. Select any **Zonation maps** and **Flux emission sources** that should apply. Leave zonation unselected for an all-area scenario.
+6. Select **Add scenario**. The baseline and the new scenario appear in the scenario editor.
+7. Choose a zone and iteration/period in the editor. Review transition probabilities, and only change them where you have a documented intervention assumption.
+8. Select **Projection summary** to compare cumulative emissions across the available scenarios. Use the available filters to inspect net, positive, and negative emissions.
+
+### Compare economic trade-offs
+
+1. Select **Economic Trade-Off → Net Present Value**.
+2. Import `npv.csv` from the extracted example archive, or open **Options → Apply general reference defaults**. Use local per-hectare NPVs whenever available; check currency, discounting, time horizon, and price year before comparing values.
+3. Open **Abatement Cost Curve**. Select historical or projected mode, then choose the period, zone, scenario, and flux sources you want included.
+4. Review the curve and transition values. Conversion costs are optional; if used, they are one-time net revenue (+) or cost (−) per hectare. The **Initial Threshold** defaults to **5 $/tCO2**.
+
+### Save your work
+
+1. Select **Options** in the top navigation.
+2. Under **Download Project Archive (.zip)**, select the download button.
+3. Keep the ZIP as your working-project backup. The archive contains `project.rds` for restoring the full project state, as well as readable CSV/configuration files. Do not edit `project.rds` manually.
+
+Use the example data to learn the workflow, not as a substitute for checking whether the maps, default carbon values, flux factors, or economic assumptions are appropriate for your own analysis.
+
 ## How to work through the tabs
 
 The main workflow is to load land-cover maps and a legend, review land-cover transitions, enter or check carbon and flux parameters, and then compare projections and economic outcomes. The **Documentation** sub-tab in each main tab provides additional in-app methodology information.
@@ -135,6 +135,16 @@ The main workflow is to load land-cover maps and a legend, review land-cover tra
 4. Select **Add map**. Repeat for each land-cover year and zonation layer you need.
 5. Review the map and legend. Import a legend from the **Land cover legend → Options** menu if required.
 
+![Land Cover Maps upload area](./images/land-cover-map-upload.png)
+{: width="900" }
+
+*Choose or drag a GeoTIFF or supported shapefile onto the upload area.*
+
+![Map details dialog for selecting map type and acquisition year](./images/map-details-year-dialog.png)
+{: width="900" }
+
+*Set the map type and acquisition year before adding the uploaded file.*
+
 Land-cover rasters should be categorical: their cell values identify classes, not continuous measurements. The raster cell values must correspond to the IDs in your land-cover legend. Keep the same class IDs and meanings across years; otherwise apparent transitions may reflect a changed coding scheme rather than land-cover change.
 
 The legend associates each class ID with its display color, label, and optional description. If preparing a legend CSV, use these column names:
@@ -148,11 +158,21 @@ The legend associates each class ID with its display color, label, and optional 
 
 Use the map controls to select or compare available years. Check that the mapped extent, class colors, and labels make sense before continuing. Different map sources may have different resolutions or coordinate reference systems; check the resulting map and transition totals after loading.
 
+![Two example land-cover maps for 1990 and 1994](./images/land-cover-maps-1990-1994.png)
+{: width="900" }
+
+*Example maps after upload. Import a legend to replace generic class labels with meaningful names.*
+
 #### Land Cover Changes
 
 Choose the observation years and, where available, a zone to inspect the area assigned to each class and the transitions between classes. These summaries provide the historical land-cover-change basis used in later calculations.
 
 Review the transitions for unexpected class IDs, missing areas, or implausible changes. An incorrect legend or inconsistent map coding will carry through to emissions and projections.
+
+![Land-cover maps displayed with a peat zonation layer](./images/land-cover-maps-with-zonation.png)
+{: width="900" }
+
+*A zonation layer can be loaded alongside land-cover maps for zone-specific analysis.*
 
 #### Zonation layers
 
@@ -162,11 +182,21 @@ Zonation layers divide the study area into reporting or analysis regions (for ex
 
 Emission calculations combine changes in biomass carbon stocks with any configured non-biomass greenhouse-gas fluxes. Check units, land-cover IDs, periods, and source selections before interpreting results.
 
+![Emission module documentation and carbon-stock lookup](./images/emission-documentation.png)
+{: width="900" }
+
+*The in-app Documentation sub-tab includes methodology and reference information.*
+
 #### Carbon stock change emissions
 
 Enter or import the living-biomass carbon stock for each land-cover class. The table is shown in the Emission tab and can be edited directly or imported from the **Carbon stocks by land cover class → Options** menu. The table uses `lc_id` and `c`, where `c` is carbon stock in tonnes of carbon per hectare (t C/ha). Use comparable carbon pools and locally appropriate estimates across classes.
 
 If you choose **Apply general reference defaults** in the carbon-stock table's Options menu, the app fills only zero or unset values. These cross-region median proxies are estimates, not local measurements. Prefer local values where available and review the published values using the **View default lookup table** link and the linked documentation page.
+
+![Carbon-stock options with the reference-default action](./images/carbon-stock-default-options.png)
+{: width="900" }
+
+*Review the lookup information before applying estimated values.*
 
 For a transition from class *i* to class *j*, the biomass-change intensity is:
 
@@ -192,19 +222,19 @@ The project archive stores the expanded table in `other_emission.csv`, using `zo
 
 Fluxes are applied over time, so results depend on the duration of the selected interval. Check whether a factor is intended for your location, land-cover class, and gas accounting boundary before applying it.
 
-![REDD-Abacus greenhouse-gas flux interface](./images/screenshot_4.png)
+![GHG flux emission factors and summary](./images/ghg-flux-emission-factors.png)
 {: width="900" }
 
-*The example project has no flux factors configured, so this view reports zero until applicable factors are added.*
+*Example annual peat factors are assigned to selected land-cover classes and a peat zone.*
 
 #### Combined emissions
 
 Use the combined-emissions view to inspect the biomass-change and configured flux contributions together. Select the relevant period, zone, and flux sources where those controls are available. Combined emissions are the sum of the included components; an omitted or unselected flux source is not included in the displayed total.
 
-![REDD-Abacus combined emissions interface](./images/screenshot_5.png)
+![Combined carbon-stock and flux emissions](./images/combined-emissions-summary.png)
 {: width="900" }
 
-*Combined example-data emissions reflect the carbon-stock changes; no flux component is included because no flux factors are configured.*
+*Combined emissions include both the carbon-stock change and the selected peat flux factors.*
 
 ### Projection
 
@@ -220,16 +250,46 @@ Here, `L(t)` is the land-cover distribution at a time step and `P` is the transi
 
 To create a scenario, select **Add First Scenario** (or **Add** when scenarios already exist). Give it a name, optionally add a description, and choose the before/after land-cover maps that define its transition period. Set the number of iterations, then choose any zonation maps and flux sources to apply. Select **Add scenario** to create it.
 
+![Add scenario form](./images/add-projection-scenario.png)
+{: width="750" }
+
+*Choose the historical transition period, projection length, zones, and flux sources for a scenario.*
+
 Select a scenario to view it. Use the **Scenario Editor** to review and modify transition assumptions by period and zone; use **Edit** to change the scenario details. The **Edited Items** tab lists changes and provides a reset control and CSV download. The application normalizes modified transition probabilities where required. Keep a record of the source and rationale for any manual adjustment; the software cannot determine whether a policy assumption is realistic.
+
+![Scenario editor showing converted land-cover areas](./images/edit-projection-transition.png)
+{: width="800" }
+
+*Inspect and adjust converted areas for the selected period and land-cover transition.*
+
+![Projection transition matrix by area](./images/projection-transition-areas.png)
+{: width="800" }
+
+*The matrix view reports transition areas for the selected interval.*
+
+![Projection transition matrix by rate](./images/projection-transition-rates.png)
+{: width="800" }
+
+*Switch to rate view to compare transition proportions between land-cover classes.*
+
+![Edited items in a projection scenario](./images/projection-edited-items.png)
+{: width="900" }
+
+*Review recorded changes, add rationale, reset edits, or download the edited-items table.*
 
 #### Projection summary
 
 Compare projected emissions across the baseline and intervention scenarios. Use the available filters to select a period, zone, scenario, and emission type. Net emissions combine positive emissions and removals; the positive and negative views help show those components separately.
 
-![REDD-Abacus projection interface](./images/screenshot_6.png)
+![Intervention scenario editor and projected emissions](./images/intervention-scenario-overview.png)
 {: width="900" }
 
-*Example baseline projection using the 1990–2024 maps; the scenario matches the baseline because no intervention assumptions were changed.*
+*Example intervention scenario with projected land-cover areas and emissions compared with its baseline.*
+
+![Projection summary comparing multiple scenarios](./images/projection-summary-scenarios.png)
+{: width="900" }
+
+*Compare cumulative emission trajectories and summary metrics across scenarios.*
 
 ### Economic Trade-Off
 
@@ -237,7 +297,12 @@ Compare projected emissions across the baseline and intervention scenarios. Use 
 
 The NPV table supplies land-use values used in opportunity-cost calculations. Enter or import local, per-hectare NPV values when available. To apply the lookup, open **Net Present Value → Options** and choose **Apply general reference defaults**. Check the accounting basis, discount rate, time horizon, and price year for every value; values from different studies may not be directly comparable.
 
-The general default lookup uses medians of documented observations grouped by land-use class. It is a broad global proxy, not a local estimate. Applying defaults fills only zero or unset values; it does not replace existing non-zero entries. Prioritize local evidence and review the original publications linked from the [NPV reference documentation](https://github.com/degi/redd-abacus/blob/main/docs/files/Land_Use_NPV_References.md).
+The general default lookup uses medians of documented observations grouped by land-use class. It is a broad global proxy, not a local estimate. Applying defaults fills only zero or unset values; it does not replace existing non-zero entries. Prioritize local evidence and review the original publications linked from the [NPV reference documentation](https://github.com/degi/redd-abacus/blob/main/docs/ref/Land_Use_NPV_References.md).
+
+![Net Present Value table and land-conversion cost matrix](./images/net-present-value-table.png)
+{: width="900" }
+
+*Review per-hectare land-use values and any one-time conversion cost or revenue assumptions.*
 
 #### Abatement Cost Curve
 
@@ -246,6 +311,11 @@ The curve ranks land-use transitions by estimated opportunity/abatement cost and
 The conversion-cost matrix represents a one-time net revenue or cost per hectare for changing from one land use to another: positive values are revenues and negative values are costs. Enter values only when supported by the relevant analysis.
 
 The **Initial Threshold ($/tCO2)** in the curve configuration defaults to **5**. It is a curve display/configuration setting; it does not validate the underlying NPV or emissions assumptions.
+
+![Abatement cost curve with emission and cost threshold summaries](./images/abatement-cost-curve.png)
+{: width="900" }
+
+*Review the ranked transitions, selected period, zone, flux sources, and threshold.*
 
 ## Importing, saving, and exporting data
 
@@ -257,6 +327,11 @@ Use **Options** in the navigation bar to manage a complete project:
 - **Download Project Archive (.zip)** saves the current project data and uploaded maps in a portable archive.
 
 Download an archive before closing or refreshing a session if you need to preserve your work. The archive contains `project.rds` for restoring the full project state, alongside readable CSV/configuration files. Do not edit `project.rds` manually.
+
+![Project archive options](./images/project-archive-options.png)
+{: width="750" }
+
+*Upload an existing project archive or download the current project data and parameters.*
 
 ### Common table formats
 
@@ -283,7 +358,7 @@ Use the download controls provided with a table, chart, or map to save its avail
 - **Check units and sign conventions.** Biomass-change emissions are positive when carbon stock decreases and negative when it increases. Flux factors and NPV values must use compatible area, time, and currency bases.
 - **Treat projections as scenarios.** Projected land-cover and emission paths depend on the historical transitions and assumptions supplied. They are not forecasts or guarantees.
 - **Document assumptions.** Record sources, conversion values, scenario changes, chosen periods, and filters used to create each reported result.
-- **Review reference sources.** Use the [carbon-stock references](https://github.com/degi/redd-abacus/blob/main/docs/files/Carbon_Stock_Reference.md), [NPV references](https://github.com/degi/redd-abacus/blob/main/docs/files/Land_Use_NPV_References.md), and the in-app Documentation sub-tabs to inspect methods and citations.
+- **Review reference sources.** Use the published [carbon-stock reference]({{ '/ref/carbon-stock-reference/' | relative_url }}), [NPV references]({{ '/ref/land-use-npv-references/' | relative_url }}), and in-app Documentation sub-tabs to inspect methods and citations.
 
 ## Troubleshooting
 
@@ -301,6 +376,6 @@ For installation and dependency issues, consult the [project README](https://git
 ## Related pages
 
 - [About REDD-Abacus 2]({{ '/about/' | relative_url }})
-- [Methods and assumptions]({{ '/background/' | relative_url }})
+- [Methods and calculations]({{ '/background/' | relative_url }})
 - [Data formats and glossary]({{ '/appendix/' | relative_url }})
 - [References and citation]({{ '/references/' | relative_url }})

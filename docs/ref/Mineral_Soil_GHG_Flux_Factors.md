@@ -1,7 +1,7 @@
 ---
 layout: page
 title: Mineral Soil GHG Flux Factors
-permalink: /files/mineral-soil-ghg-flux-factors/
+permalink: /ref/mineral-soil-ghg-flux-factors/
 ---
 
 # Mineral Soil GHG Flux Factors

@@ -1,7 +1,7 @@
 ---
 layout: page
 title: Peat GHG Flux Factors
-permalink: /files/peat-ghg-flux-factors/
+permalink: /ref/peat-ghg-flux-factors/
 ---
 
 # Peat GHG Flux Factors

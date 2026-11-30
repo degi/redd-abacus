@@ -1,7 +1,7 @@
 ---
 layout: page
 title: Land Use NPV References
-permalink: /files/land-use-npv-references/
+permalink: /ref/land-use-npv-references/
 ---
 
 # Land-Use NPV References
