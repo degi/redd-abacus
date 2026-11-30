@@ -4,7 +4,7 @@
 [![Shiny](https://img.shields.io/badge/Shiny-1.8+-orange.svg)](https://shiny.posit.co/)
 [![bslib](https://img.shields.io/badge/Bootstrap-5.3_(bslib)-purple.svg)](https://rstudio.github.io/bslib/)
 
-**REDD-Abacus 2** is an interactive, web-based decision-support system and Shiny application for estimating greenhouse gas (GHG) emissions from land use and land cover change (LULUCF), establishing reference emission baselines (Forest Reference Emission Levels / FREL / BAU), evaluating spatial planning and conservation policy interventions, and analyzing economic trade-offs (opportunity costs and abatement cost curves).
+**REDD-Abacus 2** is an interactive R Shiny application for analyzing land use and land cover change (LULCC), estimating associated greenhouse gas (GHG) emissions, comparing reference and intervention scenarios (including FREL/BAU baselines), and evaluating economic trade-offs such as opportunity costs and abatement cost curves.
 
 Originally developed as **REDD-Abacus SP** by the **World Agroforestry Centre (ICRAF)**, this updated version brings the full suite of REDD Abacus tools into a modern, reactive R Shiny interface powered by Bootstrap 5, high-performance spatial raster/vector processing (`stars` and `sf`), interactive visualizations (`plotly` and `leaflet`), and dedicated analytical widgets (`abacuslib`).
 
@@ -21,6 +21,9 @@ Originally developed as **REDD-Abacus SP** by the **World Agroforestry Centre (I
     - [3. Projection Module (FREL \& Scenarios)](#3-projection-module-frel--scenarios)
     - [4. Economic Trade-Off Module (Opportunity Costs)](#4-economic-trade-off-module-opportunity-costs)
   - [Example Screenshots](#example-screenshots)
+    - [Land-cover maps](#land-cover-maps)
+    - [Intervention scenario](#intervention-scenario)
+    - [Abatement cost curve](#abatement-cost-curve)
   - [System Requirements](#system-requirements)
   - [Installation \& How to Run](#installation--how-to-run)
     - [Method 1: Run Directly from GitHub (Quickest)](#method-1-run-directly-from-github-quickest)
@@ -40,7 +43,7 @@ Originally developed as **REDD-Abacus SP** by the **World Agroforestry Centre (I
 
 - **Multi-Temporal Spatial Analysis**: Ingest and align multi-year land cover rasters (GeoTIFF) and vector planning units/zonation layers with automatic grid harmonization.
 - **ALUCT Transition Dynamics**: Cross-tabulate historical land cover transitions, quantify persistence vs. conversion, and compute Markovian transition probability matrices.
-- **IPCC-Compliant Carbon Accounting**: Estimate biomass carbon stock changes (IPCC Tier 2/3 approach) and continuous non-biomass GHG fluxes (peatland drainage, decomposition, soil emissions).
+- **Carbon and GHG Accounting**: Estimate biomass carbon-stock changes using IPCC guidance and add recurring non-biomass GHG fluxes (such as peat oxidation) when suitable factors are available.
 - **Forward-Looking Scenario Modeling**: Simulate future landscape trajectories under Business-As-Usual (BAU) and user-defined policy interventions (e.g., zero-deforestation moratoria, peat restoration, agroforestry expansion).
 - **Interactive Multi-Scenario Benchmarking**: Compare cumulative emissions trajectories across multiple scenarios, toggle between Net, Gross, and Sequestration flux types, and evaluate offset percentages.
 - **Bottom-Up Abatement Cost Curves**: Perform opportunity cost analysis ($/t CO₂e) to determine the cost-effectiveness of emission reduction options against user-defined carbon price thresholds.
@@ -51,24 +54,43 @@ Originally developed as **REDD-Abacus SP** by the **World Agroforestry Centre (I
 ## Methodological Modules
 
 ### 1. Land Cover Module
-- **Land Cover Maps**: Ingest categorical GeoTIFF rasters representing multi-temporal land cover distributions alongside spatial zonation strata (e.g., administrative districts, peat soil domains, forest concession boundaries). Spatial operations leverage `stars` and `sf` for memory-efficient raster warping and processing.
-- **Land Cover Changes**: Automatically cross-tabulate transitions between any pair of observation periods $(t_1 \rightarrow t_2)$, compute Markovian transition probability matrices $P_{i,j} = A_{i,j} / A_i(t_1)$, track historical landscape area trajectories, and filter transitions by individual or combined planning zones.
+**Land Cover Maps:** Ingest categorical GeoTIFF rasters representing land-cover distributions over time, plus optional zonation layers such as administrative districts or peat-soil domains. Spatial operations use `stars` and `sf` for raster and vector processing.
+
+**Land Cover Changes:** Compare selected dates to summarize class areas and transitions, track area trajectories, and filter results by zone. Transition probabilities are calculated as:
+
+$$
+P_{i,j} = \frac{A_{i,j}}{A_i(t_1)}
+\quad \text{with} \quad \sum_j P_{i,j} = 1
+$$
 
 ### 2. Emission Module
-- **Carbon Stock Change Emissions**: Apply the time-averaged carbon stock difference method to evaluate biomass loss and sequestration, converted into carbon dioxide equivalent using stoichiometric ratios:
-  $$E_{C, i,j} = - (C_j - C_i) \times \frac{44}{12} \times A_{i,j} \quad (\text{t CO}_2\text{e})$$
-- **GHG Flux Emissions**: Account for recurring annual non-biomass soil emissions $F_{i,j}$ (such as peatland oxidation and drainage decomposition) multiplied by observation period duration $T$:
-  $$E_{\text{flux}, i,j} = F_{i,j} \times T \times A_{i,j} \quad (\text{t CO}_2\text{e})$$
-- **Emissions Summary**: Integrate biomass carbon changes and soil fluxes into total landscape emissions, generate spatial emission intensity maps ($\text{t CO}_2\text{e}/\text{ha}$), and explore transition waterfall summaries.
+**Carbon Stock Change Emissions:** Estimate biomass emissions or removals from the change in carbon stock between two dates, converted to CO2 equivalent:
+
+$$
+E_{C,i,j} = (C_i - C_j) \times \frac{44}{12} \times A_{i,j}
+\quad (\text{t CO}_2\text{e})
+$$
+
+**GHG Flux Emissions:** Account for recurring annual factors, such as peat oxidation, across the selected period. The annual factor is averaged between the initial and final land-cover classes:
+
+$$
+E_{\text{flux},i,j}
+= \frac{F_i + F_j}{2} \times T \times A_{i,j}
+\quad (\text{t CO}_2\text{e})
+$$
+
+**Emissions Summary:** Combine biomass stock-change emissions with included fluxes and review spatial intensity maps and transition summaries. Results depend on the input pools, factors, zones, and period; they are not necessarily a complete GHG inventory.
 
 ### 3. Projection Module (FREL & Scenarios)
-- **Intervention Scenarios**: Model future land distributions using iterative Markov chain matrix multiplication:
-  $$L(t + 1) = L(t) \times P$$
-  Establish the historical Business-As-Usual (BAU / Reference Level) baseline, and design alternative policy scenarios by modifying transition probabilities (with automatic row-sum normalization), specifying zone-targeted restrictions, or testing carbon stock adjustments.
-- **Projection Summary**: Interactive comparison of cumulative emission trajectories ($E_{\text{cum}}$) across all defined scenarios. Inspect emission offsets ($\Delta E$) and offset percentages relative to baseline, with dynamic filtering by emission type:
-  - **Net emission** (overall balance)
-  - **Positive emission** (gross emissions from deforestation/degradation)
-  - **Negative emission** (carbon sequestration/removals)
+**Intervention Scenarios:** Project land-cover areas with an iterative transition matrix:
+
+$$
+L(t + 1) = L(t) \times P
+$$
+
+Use the historical transition assumptions for a reference/BAU trajectory, then define intervention scenarios by changing transition probabilities or applying zonation and stock assumptions. Scenario outcomes depend on these inputs and are not forecasts.
+
+**Projection Summary:** Compare cumulative emission trajectories and their deviations from the selected baseline. Results can be filtered by emission type: net emissions, positive emissions, and negative emissions (removals).
 
 ### 4. Economic Trade-Off Module (Opportunity Costs)
 
@@ -229,23 +251,38 @@ The application relies on the following R packages:
 
 ```text
 redd-abacus/
-├── global.R               # Environment setup, library loader, and helper functions
-├── ui.R                   # Dashboard layout, navigation panels, and CSS styling
-├── server.R               # Core reactive logic, data processors, and calculation observers
-├── run_abacus.R           # Command-line launcher script with port configuration
-├── run_app.R              # Simple Shiny runApp helper script
-├── README.md              # Project documentation and quick-start guide
+├── global.R               # App setup, package loading, and shared helpers
+├── ui.R                   # Shiny interface
+├── server.R               # Reactive app logic and processing
+├── run_abacus.R           # Local launcher (127.0.0.1:3838)
+├── run_app.R              # Simple local Shiny launcher
+├── data/
+│   ├── landcover/          # Example maps, legend, and citation
+│   └── redd_abacus_project_example.zip
 ├── R/
-│   ├── abacus_func.R         # Core mathematical and matrix calculation routines
-│   ├── abacus_projection.R   # Markov chain forward projection and scenario engines
-│   ├── abacus_zones.R        # Spatial zonation aggregation and masking helpers
-│   ├── abacus_info_docs.R    # In-app methodological documentation and formulas
-│   └── *.tif, *.csv          # Sample spatial rasters and carbon stock datasets
+│   ├── abacus_func.R
+│   ├── abacus_projection.R
+│   ├── abacus_zones.R
+│   ├── abacus_info_docs.R
+│   ├── carbon_stock_lookup.R
+│   └── npv_lookup.R
+├── www/                    # App CSS, JavaScript, and images
 ├── docs/
-│   └── manual/
-│       ├── abacus_manual.md  # Comprehensive REDD Abacus SP user manual
-│       └── images/           # Documentation screenshots and workflow diagrams
-└── www/                   # Static web assets (CSS stylesheets, logos, icons)
+│   ├── _config.yml          # GitHub Pages configuration
+│   ├── _includes/
+│   ├── _layouts/
+│   ├── _sass/
+│   ├── about.md
+│   ├── appendix.md
+│   ├── assets/
+│   ├── background.md
+│   ├── images/              # Current manual screenshots and logo
+│   ├── index.md
+│   ├── manual.md
+│   ├── ref/                 # Published carbon, NPV, and GHG references
+│   └── references.md
+├── LICENSE
+└── README.md
 ```
 
 ---
@@ -287,4 +324,4 @@ REDD Abacus 2 is the modern R/Shiny successor to **REDD Abacus SP**, originally 
 
 ### License
 
-Open Source & Public Domain for non-commercial research, spatial planning, and education. Proper attribution is appreciated in all derived works.
+Licensed under the [GNU General Public License, version 3](LICENSE).
