@@ -86,7 +86,7 @@ Originally developed as **REDD-Abacus SP** by the **World Agroforestry Centre (I
     \text{Abatement Cost}_{i,j}
     = \frac{\Delta \text{NPV}_{i,j}}{I_{i,j}}
     = \frac{\text{NPV}_j - \text{NPV}_i + \text{NPV}_{\text{conversion}}}{I_{i,j}}
-    \quad \left(\$/\text{t CO}_2\text{e}\right)
+    \quad (\text{currency}/\text{t CO}_2\text{e})
     $$
   - Total emission volume per transition (bar width on the $x$-axis):
     
