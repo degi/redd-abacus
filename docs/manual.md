@@ -8,7 +8,7 @@ permalink: /manual/
 
 REDD-Abacus 2 is a browser-based R Shiny application for exploring land-cover change, estimating associated greenhouse-gas emissions, projecting reference and intervention scenarios, and comparing economic trade-offs. This manual describes the current application, not the legacy Abacus SP installation process.
 
-The application is available at [degi.shinyapps.io/redd-abacus](https://degi.shinyapps.io/redd-abacus/). For local installation, see [Running the application](#running-the-application).
+The hosted application is currently inactive. See [Running the application](#running-the-application) for local setup instructions.
 
 ## Contents
 
@@ -26,9 +26,7 @@ The application is available at [degi.shinyapps.io/redd-abacus](https://degi.shi
 
 ## Running the application
 
-### Online
-
-Open [https://degi.shinyapps.io/redd-abacus/](https://degi.shinyapps.io/redd-abacus/) in a modern browser. Large spatial files may take time to upload and process; a local installation is preferable for intensive work or large projects.
+The hosted application is currently inactive; use one of the local setup options below.
 
 ### Locally from GitHub
 

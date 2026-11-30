@@ -20,6 +20,7 @@ Originally developed as **REDD-Abacus SP** by the **World Agroforestry Centre (I
     - [2. Emission Module](#2-emission-module)
     - [3. Projection Module (FREL \& Scenarios)](#3-projection-module-frel--scenarios)
     - [4. Economic Trade-Off Module (Opportunity Costs)](#4-economic-trade-off-module-opportunity-costs)
+  - [Example Screenshots](#example-screenshots)
   - [System Requirements](#system-requirements)
   - [Installation \& How to Run](#installation--how-to-run)
     - [Method 1: Run Directly from GitHub (Quickest)](#method-1-run-directly-from-github-quickest)
@@ -78,6 +79,28 @@ Originally developed as **REDD-Abacus SP** by the **World Agroforestry Centre (I
     $$\text{Abatement Cost}_{i,j} = \frac{\Delta \text{NPV}_{i,j}}{I_{i,j}} = \frac{\text{NPV}_j - \text{NPV}_i + \text{NPV}_{\text{conversion}}}{I_{i,j}} \quad (\$/\text{t CO}_2\text{e})$$
   - Total emission volume per transition (bar width on the $x$-axis):
     $$E_{i,j} = A_{i,j} \times I_{i,j} \quad (\text{t CO}_2\text{e})$$
+
+---
+
+## Example Screenshots
+
+### Land-cover maps
+
+![Example land-cover maps for 1990 and 1994](docs/images/land-cover-maps-1990-1994.png)
+
+*Example input maps for a multi-year land-cover change analysis.*
+
+### Intervention scenario
+
+![Intervention scenario overview](docs/images/intervention-scenario-overview.png)
+
+*Configure and inspect a land-use intervention scenario.*
+
+### Abatement cost curve
+
+![Abatement cost curve](docs/images/abatement-cost-curve.png)
+
+*Compare transition opportunity costs and associated emissions.*
 
 ---
 
