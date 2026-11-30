@@ -12,12 +12,12 @@ Reference table of greenhouse gas flux factors for peat soils by land cover and 
 
 ## Contents
 
-1. [Southeast Asia benchmark](#mbnb7q2gq9e.3917)
-2. [Other estimates by land cover](#mbnb7q2gq9e.41637)
-3. [IPCC Tier 1 defaults, tropical peat](#mbnb7q2gq9e.43535)
-4. [Other regions](#mbnb7q2gq9e.45720)
-5. [Notes on units and gas weights](#mbnb7q2gq9e.48336)
-6. [Sources](#mbnb7q2gq9e.20202)
+1. [Southeast Asia benchmark](#southeast-asia-benchmark-hergoualch--verchot-2014)
+2. [Other estimates by land cover](#other-estimates-by-land-cover)
+3. [IPCC Tier 1 defaults, tropical peat](#ipcc-tier-1-defaults-tropical-peat)
+4. [Other regions](#other-regions)
+5. [Notes on units and gas weights](#notes-on-units-and-gas-weights)
+6. [Sources](#sources)
 
 ## Southeast Asia benchmark: Hergoualc'h & Verchot (2014)
 

@@ -14,35 +14,38 @@ Every recommended value is living biomass carbon, above-ground plus below-ground
 
 **Contents**
 
-- [1. How to use these values](#m48rww2cd85.86294)
-  - [1.1 Carbon pools in each source](#m48rww2cd85.144826)
-- [2. Tropical Southeast Asia](#m48rww2cd85.88311)
-  - [2.1 Indonesia (full set)](#m48rww2cd85.115177)
-  - [2.2 Thailand (forest set)](#m48rww2cd85.115202)
-  - [2.3 Vietnam (forest set)](#m48rww2cd85.116840)
-  - [2.4 Philippines (forest set and non-forest parameters)](#m48rww2cd85.118447)
-- [3. Latin America](#m48rww2cd85.91778)
-  - [3.1 Amazonia forest types](#m48rww2cd85.92001)
-  - [3.2 Cerrado forest and woodland types](#m48rww2cd85.93302)
-  - [3.3 Plantation, crop and pasture classes](#m48rww2cd85.95303)
-  - [3.4 Peru (Amazon biome, forest eco-zones)](#m48rww2cd85.140735)
-- [4. Tropical Africa](#m48rww2cd85.97072)
-  - [4.1 DRC forest and woodland types](#m48rww2cd85.97126)
-  - [4.2 DRC and Congo Basin: plantation, crop and pasture classes](#m48rww2cd85.98520)
-  - [4.3 Tanzania (Mainland, all land-cover classes)](#m48rww2cd85.122832)
-  - [4.4 Cameroon (southern humid zone)](#m48rww2cd85.125501)
-  - [4.5 Kenya (forest strata)](#m48rww2cd85.127090)
-- [5. Global anchors and other regions](#m48rww2cd85.101548)
-  - [5.1 Forest carbon density by biome](#m48rww2cd85.101584)
-  - [5.2 Tropical regional split](#m48rww2cd85.102152)
-  - [5.3 Regions without a coefficient set](#m48rww2cd85.102435)
-  - [5.4 Global datasets](#m48rww2cd85.103709)
-- [6. Soil, peat and add-on modules](#m48rww2cd85.104201)
-  - [6.1 Peat, mangrove and agroforestry total ecosystem carbon](#m48rww2cd85.104370)
-  - [6.2 Global soil organic carbon by land-cover class](#m48rww2cd85.105062)
-  - [6.3 Soil carbon change after conversion](#m48rww2cd85.106078)
-- [7. Notes and limitations](#m48rww2cd85.106918)
-- [8. References](#m48rww2cd85.108350)
+- [1. How to use these values](#carbon-how-to-use)
+  - [1.1 Carbon pools in each source](#carbon-pools)
+- [2. Tropical Southeast Asia](#carbon-se-asia)
+  - [2.1 Indonesia (full set)](#carbon-indonesia)
+  - [2.2 Thailand (forest set)](#carbon-thailand)
+  - [2.3 Vietnam (forest set)](#carbon-vietnam)
+  - [2.4 Philippines (forest set and non-forest parameters)](#carbon-philippines)
+- [3. Latin America](#carbon-latin-america)
+  - [3.1 Amazonia forest types](#carbon-amazonia)
+  - [3.2 Cerrado forest and woodland types](#carbon-cerrado)
+  - [3.3 Plantation, crop and pasture classes](#carbon-plantations-crops-pasture)
+  - [3.4 Peru (Amazon biome, forest eco-zones)](#carbon-peru)
+- [4. Tropical Africa](#carbon-africa)
+  - [4.1 DRC forest and woodland types](#carbon-drc-forest)
+  - [4.2 DRC and Congo Basin: plantation, crop and pasture classes](#carbon-drc-plantations)
+  - [4.3 Tanzania (Mainland, all land-cover classes)](#carbon-tanzania)
+  - [4.4 Cameroon (southern humid zone)](#carbon-cameroon)
+  - [4.5 Kenya (forest strata)](#carbon-kenya)
+- [5. Global anchors and other regions](#carbon-global-anchors)
+  - [5.1 Forest carbon density by biome](#carbon-forest-biomes)
+  - [5.2 Tropical regional split](#carbon-tropical-split)
+  - [5.3 Regions without a coefficient set](#carbon-other-regions)
+  - [5.4 Global datasets](#carbon-global-datasets)
+  - [5.5 Global lookup aggregation](#carbon-global-lookup)
+- [6. Soil, peat and add-on modules](#carbon-soil-peat)
+  - [6.1 Peat, mangrove and agroforestry total ecosystem carbon](#carbon-peat-mangrove-agroforestry)
+  - [6.2 Global soil organic carbon by land-cover class](#carbon-global-soil)
+  - [6.3 Soil carbon change after conversion](#carbon-soil-change)
+- [7. Notes and limitations](#carbon-notes)
+- [8. References](#carbon-references)
+
+<a id="carbon-how-to-use"></a>
 
 ## 1. How to use these values
 
@@ -61,6 +64,8 @@ Every recommended value is living biomass carbon, above-ground plus below-ground
 **Example.** Cerrado forested savanna to pasture: (40.61 to 75.42) − 8.05 = 32.6 to 67.4 Mg C ha⁻¹, about 119 to 247 Mg CO₂ ha⁻¹ (Section 3).
 
 **Conversions and notation.** Dry biomass to carbon uses the source's carbon fraction: 0.47 (Indonesia, Brazilian Cerrado), 0.463 and 0.4536 (Brazilian plantations), 0.49 (DRC) and 0.5 (IPCC 2003 defaults); values are shown as the source converted them. CO₂ equivalent = C × 44/12. NR = not reported. Derived = calculated here from published inputs. Standing = stock of an existing stand. Time-averaged = mean over a full rotation or cycle.
+
+<a id="carbon-pools"></a>
 
 ### 1.1 Carbon pools in each source
 
@@ -92,7 +97,11 @@ Total ecosystem carbon is the sum of five pools: `C_total = AGB + BGB + deadwood
 
 **Estimating total carbon.** Add deadwood and litter where listed (Sections 2.1, 3.2, 3.3 and 4.3) and soil carbon from Section 6 or local data, using the same region and soil depth for the before and after class. Where a source gives a total that already includes litter and dead wood (the Cerrado), use the AGB+BGB columns. Never add a total ecosystem value (peat, mangrove) to an AGB+BGB value.
 
+<a id="carbon-se-asia"></a>
+
 ## 2. Tropical Southeast Asia
+
+<a id="carbon-indonesia"></a>
 
 ### 2.1 Indonesia (full set)
 
@@ -223,6 +232,8 @@ These are not recommended coefficients: their pool boundaries differ or they com
 - Checks against the recommended values: the plantation forest value (100.40) and the pure dryland agriculture value (16.89) are high against the sources above; the dry shrubland value (74.64) is high against the shrub review and Philippines but within the old-shrub range. These are not changed here because the recommended set is one FRL source, but they should be reviewed.
 - Jambi (Guillaume et al., 2018) gives total carbon losses after rainforest conversion of 116 (jungle rubber), 159 (rubber) and 174 (oil palm) Mg C ha⁻¹, with 41 to 61% of the loss above ground; see Section 6.1 for the total-ecosystem figures. They are not counted as biomass sources.
 
+<a id="carbon-thailand"></a>
+
 ### 2.2 Thailand (forest set)
 
 Source: Thailand's modified FREL/FRL submission ([July 2021](https://redd.unfccc.int/files/modified_thailand_rl_july2021.pdf)), from National Forest Inventory (NFI) cycle 1 (reference year 2005) and cycle 3 (2017), stratified into conserved and reserved areas. Pools are AGB and BGB only. AGB and BGB are in tonnes of dry matter; carbon uses a fraction of 0.47 and root-to-shoot ratios of 0.37 (evergreen), 0.20 (deciduous) and 0.49 (mangrove).
@@ -244,6 +255,8 @@ Source: Thailand's modified FREL/FRL submission ([July 2021](https://redd.unfccc
 - Agroforestry cross-checks (rubber): in diversified rubber agroforestry in southern Thailand the non-rubber above-ground biomass rose from 622.64 to 2,348.57 kg ha⁻¹ (carbon stock 4.04 against 1.20 t CO₂e ha⁻¹ in monoculture), so the non-rubber component is small and the total is dominated by the rubber trees. For rubber plantations in Rayong (eastern Thailand), an age-based remote-sensing estimate gives mean tree carbon of 66.94 t C ha⁻¹ (tree biomass only), close to the Indonesian estate-crop aggregate (63.74, Section 2.1) and well above Viet Nam's planted forest (27.29, Section 2.3), which counts rubber.
 - Field cross-check (Bridhikitti, 2017, Thailand; abstract only): above-ground biomass carbon of 0.8 to 1.3 for irrigated rice, 11.1 for sugarcane, 91.5 for mature Para rubber, 56.6 for degraded rain forest and 60.5 for mixed deciduous forest (Mg C ha⁻¹), from allometric equations or raw yield. These are standing, above-ground values, so the rubber value (a mature stand) is not time-averaged; half of it, about 46, is the approximate time-average (Section 1), before adding BGB. The mixed deciduous value is about twice the national deciduous AGB carbon (65.47 t dry matter ha⁻¹ × 0.47 is about 31, Section 2.2 table), so it is site-specific. The rice value is about one tenth of the Indonesian FRL paddy value (12.36, Section 2.1).
 - Rice field cross-check (Cha-un et al., 2017, rain-fed rice rotation, Ratchaburi, western Thailand; derived here from the paper's tables): rain-fed rice yielded 2.8 to 4.7 t ha⁻¹ grain (4.31 to 4.72 in the 2010 wet season); rice straw (stems and leaves) incorporated after harvest was 9.4 to 10.7 t ha⁻¹ dry matter, carbon 40.54% in straw and 44.65% in grain, and root residue carbon was 105 to 197 g C m⁻². This gives about 1.2 to 2.1 Mg C ha⁻¹ in grain, up to about 4 in straw (about 1.7 if the paper's seasonal carbon-input figure is used instead, which is lower than the straw mass implies for rice), and about 1 to 2 in roots. Above-ground carbon at harvest is therefore about 3 to 6, and AGB+BGB about 4 to 8 Mg C ha⁻¹, as a one-season peak, not a time average. Dry-season corn (2011) left 10.5 t ha⁻¹ residue at 43% carbon, about 4.5 Mg C ha⁻¹, plus grain 1.35 t ha⁻¹ (about 0.6), so about 5 Mg C ha⁻¹ above ground at harvest. The grain alone (1.2 to 2.1) is of the same size as Bridhikitti's rice value (0.8 to 1.3), which suggests that value is grain-based (an inference, not checked).
+
+<a id="carbon-vietnam"></a>
 
 ### 2.3 Vietnam (forest set)
 
@@ -268,6 +281,8 @@ Source: Viet Nam's Technical Annex on REDD+ ([December 2020](https://unfccc.int/
 - The 2010 limestone forest value (18.92) is identical in every region, so treat it as low confidence (uncertainty 83%).
 - The retrieved tables give no carbon density for mangrove forest (155,542 ha in 2018).
 - Agroforestry cross-check: an ICRAF estimate (Mulia et al., 2018) gives an average of about 21.8 t C ha⁻¹ above-ground for agroforestry (coffee, rubber, acacia-based and similar, outside natural forest) over about 20 Mha by a trees-outside-forests approach, against an assumed 5 t C ha⁻¹ for baseline cultivated land. This is above-ground only and the same order as the 2019 planted forest value (27.29, AGB+BGB), so the two are comparable only after a BGB step.
+
+<a id="carbon-philippines"></a>
 
 ### 2.4 Philippines (forest set and non-forest parameters)
 
@@ -296,9 +311,13 @@ The all-type mean AGB is 129.6 t dry matter ha⁻¹ (SE 14.8, 119 tracts). Non-f
 - Deadwood is described as about 1% of total carbon stock and is not included.
 - Agroforestry cross-check (Claveria, Misamis Oriental, Mindanao): a field study of 19 smallholder land uses reports above-ground carbon of 2.9 to 234 Mg ha⁻¹, highest in preserved forest followed by homegardens and lowest in grassland. Reported accumulation rates (Mg ha⁻¹ yr⁻¹) were 17.9 for mango plantation and 13.6 for banana with fruit trees, and below 1 for coconut, coconut with banana, bush fallow and grassland; accumulation fell as tree diversity rose (Brakas and Aune, 2011). The derived time-averaged perennial crop value above (29.51) lies within this above-ground range. The values are standing, mixed-age and above-ground only.
 
+<a id="carbon-latin-america"></a>
+
 ## 3. Latin America
 
 Brazil (Sections 3.1 to 3.3). Sources: Brazil's reference-level submissions for [Amazonia (2018)](https://redd.unfccc.int/media/2018_frel_submission_brazil.pdf) and the [Cerrado (2017)](https://redd.unfccc.int/media/frelcerrado_en_20170629_br_v.2.pdf), the plantation inventory of [Sanquetta et al. (2018)](https://doi.org/10.1186/s13021-018-0106-4), and IPCC defaults for crops and pasture.
+
+<a id="carbon-amazonia"></a>
 
 ### 3.1 Amazonia forest types (standing)
 
@@ -319,6 +338,8 @@ Values are living biomass (AGB+BGB, including palms and vines) plus a small litt
 | Wooded steppe savanna (Ta) | 14.41 | Literature |
 
 Dead wood adds about 7.1% (dense forest) or 8.6% (non-dense forest) of dry-biomass carbon, per Brazil's third national inventory. A comparison of Amazon biomass maps found this map differs strongly from others (Ometto et al., 2014), so cross-check it against a spatial biomass product.
+
+<a id="carbon-cerrado"></a>
 
 ### 3.2 Cerrado forest and woodland types (standing)
 
@@ -348,6 +369,8 @@ AGB+BGB is summed here from the published pools. The last column is the publishe
 - In wooded savanna the source uses a root-to-shoot ratio of 1.66, so BGB exceeds AGB. An above-ground-only value would be about 38% of AGB+BGB.
 - The other roughly 35% of the biome (grassland and open savanna) is outside the reference level. Park savanna, about 25% of the biome, has a total of about 27 Mg C ha⁻¹ across all four pools.
 
+<a id="carbon-plantations-crops-pasture"></a>
+
 ### 3.3 Plantation, crop and pasture classes (time-averaged)
 
 | Class | AGB C | BGB C | **AGB+BGB** | Basis and averaging | Optional deadwood + litter |
@@ -365,6 +388,8 @@ AGB+BGB is summed here from the published pools. The last column is the publishe
 - IPCC defaults come from the Good Practice Guidance for LULUCF (2003): perennial crops are above-ground only (Table 3.3.2), annual crops are 5 Mg C ha⁻¹ (Tables 3.3.8 and 3.4.8), grassland biomass is in Tables 3.4.2 and 3.4.9. Each has an error of ±75%.
 - Pasture and crop biomass vary strongly with management; replace these defaults with national data where available.
 - Brazil's own approach counts gross emissions only, with the biomass after conversion set to zero.
+
+<a id="carbon-peru"></a>
 
 ### 3.4 Peru (Amazon biome, forest eco-zones)
 
@@ -402,7 +427,11 @@ Source: Peru's forest reference emission level for the Peruvian Amazon ([2016 su
 - The source separately measured herbaceous biomass, litter and soil organic carbon. Its total-system values include these additional pools and must not be used as AGB+BGB coefficients.
 - For cocoa, a 2020 meta-analysis of 52 studies reported 2.5 times more carbon stored in cocoa agroforestry than in monocultures. This is a relative result, not a transferable absolute biomass coefficient; use local pool definitions and system data when possible.
 
+<a id="carbon-africa"></a>
+
 ## 4. Tropical Africa
+
+<a id="carbon-drc-forest"></a>
 
 ### 4.1 DRC forest and woodland types (standing)
 
@@ -424,6 +453,8 @@ Source: LiDAR-based national carbon map ([Xu et al., 2017](https://doi.org/10.10
 - DRC's own reference level counts only AGB and BGB. It puts deadwood and litter at about 8% of lost living biomass (illustrative IPCC defaults), so an optional add-on of about 8% is reasonable.
 - The emission-factor table of the DRC submission could not be retrieved.
 
+<a id="carbon-drc-plantations"></a>
+
 ### 4.2 DRC and Congo Basin: plantation, crop and pasture classes (time-averaged)
 
 No DRC-specific values were found. These combine one plantation study from the Republic of Congo with the IPCC defaults of Section 3.3.
@@ -442,6 +473,8 @@ No DRC-specific values were found. These combine one plantation study from the R
 - Plantation data are from sandy savanna sites near Pointe-Noire (Safou-Matondo et al., 2005; root ratio from Levillain et al., 2011), not DRC plots. They are below the Brazilian Eucalyptus value (53.97), which uses a different method.
 - A Congo savanna cross-check found about 5 t dry matter ha⁻¹ of above-ground biomass at the end of the rains (about 2.4 Mg C ha⁻¹), the same order as the IPCC peak of 3.10.
 - Shifting cultivation has fallow periods of about 3 to 5 years. No time-averaged value was found, so it is not compiled. Oil palm and rubber are not compiled for Africa.
+
+<a id="carbon-tanzania"></a>
 
 ### 4.3 Tanzania (Mainland, all land-cover classes)
 
@@ -481,6 +514,8 @@ Source: the National Forest Resources Monitoring and Assessment (NAFORMA, 2009 t
 - Forest is defined as crown cover of 10% or more, height of 3 m and 0.5 ha; wooded crops and thicket count as forest, while bushland, grassland and cropland count as non-forest.
 - The table reports AGB, BGB and deadwood only; litter and soil carbon are not reported.
 
+<a id="carbon-cameroon"></a>
+
 ### 4.4 Cameroon (southern humid zone)
 
 Source: [Pirker et al. (2019)](https://doi.org/10.3390/f10121095), who re-analysed Cameroon's only national forest inventory (2003 to 2004) for a reference level of the humid south (9.3 Mha). Values are AGB+BGB in tonnes CO₂ per hectare, converted to carbon here by dividing by 44/12.
@@ -498,6 +533,8 @@ Source: [Pirker et al. (2019)](https://doi.org/10.3390/f10121095), who re-analys
 - The non-forest values are woody biomass measured in sample plots on farmland (trees in fields and cocoa agroforests), not crop biomass. They are far above the IPCC defaults of Section 3.3, are not time-averaged, and should not be used as crop coefficients.
 - Cameroon's forest definition (crown cover 10% or more, 3 m, 0.5 ha) excludes mono-specific oil palm, rubber and full-sun cocoa.
 - Cameroon submitted its first national forest reference level in January 2026, which is under technical assessment ([submission](https://redd.unfccc.int/media/cmr_nrf_zero_final_20janvier2026_f.pdf)). It was not read here.
+
+<a id="carbon-kenya"></a>
 
 ### 4.5 Kenya (forest strata)
 
@@ -523,7 +560,11 @@ Source: Kenya's national forest reference level ([December 2019](https://redd.un
 - The plantation value is a plot mean, not a time average, and is far above other rotational values (for example Brazil's Eucalyptus value of 53.97); treat it with caution.
 - Kenya's growth rates for removals (Mg C ha⁻¹ yr⁻¹, IPCC defaults): afforestation under 20 years, montane 6.44, dryland 1.44, coastal 2.82, plantation 5.97; canopy enhancement over 20 years, montane 2.00, dryland 1.08, coastal 0.73.
 
+<a id="carbon-global-anchors"></a>
+
 ## 5. Global anchors and other regions
+
+<a id="carbon-forest-biomes"></a>
 
 ### 5.1 Forest carbon density by biome
 
@@ -537,6 +578,8 @@ Global forest carbon is 861 ± 66 Pg C: about 44% soil (to 1 m), 42% live biomas
 
 These cover forests only and include soil to 1 m. Do not apply them to non-forest classes or use them as class coefficients.
 
+<a id="carbon-tropical-split"></a>
+
 ### 5.2 Tropical regional split
 
 Tropical forest biomass carbon was 247 Pg C in the early 2000s ([Saatchi et al., 2011](https://pmc.ncbi.nlm.nih.gov/articles/PMC3116381)).
@@ -546,6 +589,8 @@ Tropical forest biomass carbon was 247 Pg C in the early 2000s ([Saatchi et al.,
 | Latin America | 49% | 47% |
 | Sub-Saharan Africa | 25% | 27% |
 | Southeast Asia | 26% | 56% |
+
+<a id="carbon-other-regions"></a>
 
 ### 5.3 Regions without a coefficient set
 
@@ -562,6 +607,8 @@ For these, extract class means from one consistent source, and add soil carbon f
 
 - **India, agroforestry (Panwar et al., 2022):** a review reports total biomass carbon of 1.84 to 131 Mg C ha⁻¹ across systems, lowest in agrihorticulture of western and central India and highest in southern coffee agroforests. Total biomass above 200 Mg ha⁻¹ (dry matter) is found in the humid tropics of the south and north-east, and below 50 Mg ha⁻¹ in the Indo-Gangetic plain and western and central India. Vegetation carbon sequestration rates range from 0.23 to 23.55 Mg C ha⁻¹ yr⁻¹ above ground and 0.03 to 5.08 below ground. Choose the agro-climatic zone that matches the study area rather than using the national range. For Tamil Nadu (Nilgiris), a 2025 systematic review reports 38.11 Mg C ha⁻¹ for agro-horticulture, about 32% above conventional agriculture; the pool boundary was not confirmed.
 
+<a id="carbon-global-datasets"></a>
+
 ### 5.4 Global datasets
 
 - **CTrees** global land carbon stocks, emissions and removals: annual, 1 km, forest and non-forest, live carbon = AGB+BGB.
@@ -570,6 +617,8 @@ For these, extract class means from one consistent source, and add soil carbon f
 - **Sanderman et al. soil carbon maps:** global SOC to 1 m, for the soil module.
 
 Use one spatial product with one legend and year for all classes of a region.
+
+<a id="carbon-global-lookup"></a>
 
 ### 5.5 Global lookup aggregation
 
@@ -589,9 +638,13 @@ The former **Non-forest natural** composite is not offered as a default: pooling
 
 For water, wetland, bare-ground, and mining classes, some national zero values are broad "other land" or after-conversion proxies rather than direct measurements of the mapped class. They are retained as low-biomass defaults with that limitation shown in the method notes. Urban tree-plot values, reclaimed-mine values with unclear pool boundaries, and Karuru et al. values with unclear pool boundaries are not used in the lookup.
 
+<a id="carbon-soil-peat"></a>
+
 ## 6. Soil, peat and add-on modules
 
 Soil, peat, deadwood and litter are not part of the AGB+BGB values. Add them only when both the before and after classes have the pool.
+
+<a id="carbon-peat-mangrove-agroforestry"></a>
 
 ### 6.1 Peat, mangrove and agroforestry total ecosystem carbon
 
@@ -620,6 +673,8 @@ Use for total-stock reporting, replacing the biomass subtotal. For emissions, tr
 
 - The agroforestry rows come from single studies with different pool boundaries; compare only within a row. In the three most carbon-rich Sulawesi cacao agroforests, the carbon stock was about 60% of natural forest, according to the carbon and biodiversity study above.
 
+<a id="carbon-global-soil"></a>
+
 ### 6.2 Global soil organic carbon by land-cover class (0 to 1 m)
 
 Soil only, from [Sanderman et al. (2017)](https://doi.org/10.1073/pnas.1706103114) and the global mangrove soil map. Do not add to regional biomass values unless boundaries match.
@@ -642,6 +697,8 @@ Soil only, from [Sanderman et al. (2017)](https://doi.org/10.1073/pnas.170610311
 | Mangrove forest | 361 | 94 to 628 |
 
 Approximate mapping: evergreen broadleaf forest is closest to humid tropical forest; needleleaf and mixed forest to boreal and cool-temperate regions; savanna, shrubland and grassland to drylands and savannas; cropland spans all regions.
+
+<a id="carbon-soil-change"></a>
 
 ### 6.3 Soil carbon change after conversion
 
@@ -666,6 +723,8 @@ Asian agroforestry and rubber studies also show a management- and system-depende
 | Rain-fed rice field, Ratchaburi, Thailand (0 to 15 cm; Cha-un et al., 2017) | SOC 6.3 to 14.6 Mg C ha⁻¹ over two years (10.50 in the abandoned field at the start); fallow-rice lost SOC (6.8 at the end), while rice-rice, corn-rice and sorghum-rice maintained it (10.0 to 10.6); the paper cites 20.88 (continuous rice) and 19.35 (corn-rice) for another Thai site |
 | Thailand (0 to 30 cm; Bridhikitti, 2017) | Topsoil C (Mg C ha⁻¹): irrigated rice 14.9 to 21.3, sugarcane 11.3 to 13.8, mature rubber 34.2, degraded rain forest 54.6, mixed deciduous forest 77.7 to 136.9 |
 | Indian agroforestry (0 to 100 cm) | 10.0 (Ziziphus mauritiana with grass, arid Rajasthan) to 229.5 (multistrata homegardens, Mizoram) Mg C ha⁻¹; Panwar et al. report 12.26 to 170.43 across zones |
+
+<a id="carbon-notes"></a>
 
 ## 7. Notes and limitations
 
@@ -692,6 +751,8 @@ Asian agroforestry and rubber studies also show a management- and system-depende
 - **Cameroon:** values are the southern humid zone only. The 2026 national submission was not read.
 
 * **Peru:** values are living trees only in four Amazon eco-zones, from a 2016 submission; the later 2021 densities were not read. The stated uncertainties do not match the published confidence intervals, and the hydromorphic zone has only 13 plots.
+
+<a id="carbon-references"></a>
 
 ## 8. References
 

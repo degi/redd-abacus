@@ -12,12 +12,12 @@ Reference table of greenhouse gas flux factors for mineral (non-peat) soils by l
 
 ## Contents
 
-1. [Soil carbon](#m9gbykcsv04.14200)
-2. [Nitrous oxide from nitrogen inputs](#m9gbykcsv04.16529)
-3. [Methane from flooded rice](#m9gbykcsv04.18134)
-4. [Field and synthesis studies](#m9gbykcsv04.19801)
-5. [Notes and assumptions](#m9gbykcsv04.20701)
-6. [Sources](#m9gbykcsv04.6891)
+1. [Soil carbon](#soil-carbon)
+2. [Nitrous oxide from nitrogen inputs](#nitrous-oxide-from-nitrogen-inputs)
+3. [Methane from flooded rice](#methane-from-flooded-rice)
+4. [Field and synthesis studies](#field-and-synthesis-studies)
+5. [Notes and assumptions](#notes-and-assumptions)
+6. [Sources](#sources)
 
 ## Soil carbon
 
