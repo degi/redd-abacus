@@ -23,7 +23,6 @@ minima:
   skin: classic
   nav_pages:
     - manual.md
-    - background.md
     - appendix.md
     - references.md
     - about.md

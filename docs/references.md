@@ -50,4 +50,4 @@ The example project also includes Global Peatland Map 2022 data from the Greifsw
 
 The [Abacus SP manual](https://github.com/degi/redd-abacus/blob/main/docs/old_abacus1_manual/abacus_manual.md) is provided as historical background. Its installer, Java, and interface instructions are for an older version and do not describe the current REDD-Abacus 2 application.
 
-For current calculations and assumptions, see [Methods and Calculations]({{ '/background/' | relative_url }}). For the current workflow, see the [user manual]({{ '/manual/' | relative_url }}).
+For current calculations and assumptions, see the relevant tab guides in the [user manual]({{ '/manual/' | relative_url }}).

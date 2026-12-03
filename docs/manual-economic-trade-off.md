@@ -6,11 +6,24 @@ title: Economic Trade-Off Guide
 
 Use this tab to review per-hectare net present values and compare opportunity costs for land-cover transitions. Results depend on the land-cover transitions, carbon stocks, flux factors, NPV values, and any conversion values supplied.
 
+**On this page**
+
+- [Net Present Value (NPV)](#net-present-value-npv)
+- [Abatement Cost Curve](#abatement-cost-curve)
+
 ## Net Present Value (NPV)
 
 The NPV table supplies land-use values used in opportunity-cost calculations. Enter or import local, per-hectare NPV values when available. To apply the lookup, open **Net Present Value → Options** and choose **Apply general reference defaults**. Check the accounting basis, discount rate, time horizon, and price year for every value; values from different studies may not be directly comparable.
 
-The general default lookup uses medians of documented observations grouped by land-use class. It is a broad global proxy, not a local estimate. Applying defaults fills only zero or unset values; it does not replace existing non-zero entries. Prioritize local evidence and review the original publications in the [Land Use NPV References]({{ '/ref/land-use-npv-references/' | relative_url }}) guide, also available under **Economic Trade-Off → Documentation** in the app.
+Net present value is the discounted value of benefits minus costs over the analysis horizon:
+
+```text
+NPV = sum from t = 0 to n of (B_t - C_t) / (1 + r)^t
+```
+
+`B_t` and `C_t` are benefits and costs in year `t`; `r` is the real discount rate. The module reports land-use NPV per hectare. Record currency, price year, discount rate, time horizon, and accounting stance (for example, private or social) so that compared values use compatible assumptions.
+
+The general default lookup uses medians of documented observations grouped by land-use class. It is a broad global proxy, not a local estimate. Applying defaults fills only zero or unset values; it does not replace existing non-zero entries. The source studies may use different currencies, price years, discount rates, time horizons, accounting bases, and local conditions; the lookup does not harmonize those differences. Prioritize local evidence and review the original publications in the [Land Use NPV References]({{ '/ref/land-use-npv-references/' | relative_url }}) guide, also available under **Economic Trade-Off → Documentation** in the app.
 
 ![Net Present Value table and land-conversion cost matrix](./images/net-present-value-table.png)
 {: width="900" }
@@ -28,6 +41,16 @@ When one or more GHG flux sources are enabled (in either **Historical** or **Pro
 The conversion-cost matrix represents a one-time net revenue or cost per hectare for changing from one land use to another: positive values are revenues and negative values are costs. Enter values only when supported by the relevant analysis.
 
 The **Initial Threshold ($/tCO2)** in the curve configuration defaults to **5**. It is a curve display/configuration setting; it does not validate the underlying NPV or emissions assumptions.
+
+For a transition from *i* to *j* (`i ≠ j`), the documented per-tonne abatement cost is:
+
+```text
+emission intensity(i,j) = (C_i - C_j) × 44/12 + ((F_i + F_j) / 2) × T
+abatement cost ($/t CO2e) =
+  (NPV_j - NPV_i + conversion value) / emission intensity(i,j)
+```
+
+The emission intensity combines biomass stock change and selected recurring non-biomass GHG fluxes (`F_i`, `F_j` averaged over interval duration `T`, matched by zone where zonation applies and summed across active flux sources). Conversion values are one-time per-hectare amounts: positive values are net revenues and negative values are costs. Interpret the sign and direction in the context of the selected transition and accounting perspective.
 
 For a detailed explanation of opportunity cost concepts, four-step matrix construction, worked examples, REDD+ rents vs. costs, accounting stances, and methodological caveats, see [The Basic Methods for Estimating Opportunity Cost]({{ '/ref/opportunity-cost-basic-methods/' | relative_url }}), also available under **Economic Trade-Off → Documentation** in the app.
 

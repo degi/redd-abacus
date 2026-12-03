@@ -14,7 +14,6 @@
   * [Economic Trade-Off: Land Use NPV References](/ref/Land_Use_NPV_References)
   * [Importing and exporting](/manual?id=importing-saving-and-exporting-data)
   * [Troubleshooting](/manual?id=troubleshooting)
-* [Methods](/background)
 * [Appendix](/appendix)
 * [Citations](/references)
 * [About](/about)

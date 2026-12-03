@@ -6,6 +6,12 @@ title: Land Cover Guide
 
 This guide follows the **Land Cover** tab in the app: load land-cover maps and a legend, inspect land-cover changes, and use optional zonation layers.
 
+**On this page**
+
+- [Land Cover Maps](#land-cover-maps)
+- [Land Cover Changes](#land-cover-changes)
+- [Zonation layers](#zonation-layers)
+
 ## Land Cover Maps
 
 1. Open **Land Cover → Land Cover Maps**.
@@ -46,6 +52,20 @@ Use the map controls to select or compare available years. Check that the mapped
 
 Choose the observation years and, where available, a zone to inspect the area assigned to each class and the transitions between classes. These summaries provide the historical land-cover-change basis used in later calculations.
 
+Categorical land-cover maps provide class areas at each mapped date. The app compares selected maps to summarize class areas and transitions, optionally by zone. A transition table describes observed change; it does not establish its cause or guarantee that it will continue.
+
+For a transition from class *i* to class *j*, the transition probability is the fraction of the area in class *i* at the first date that is class *j* at the second date:
+
+```text
+P(i,j) = area(i at t1 → j at t2) / area(i at t1)
+```
+
+Rows of `P` represent starting classes and columns represent destination classes. When a multi-year observed probability is expressed as an annualized rate over `T` years, the documented conversion is:
+
+```text
+annual rate = 1 - (1 - P(i,j))^(1/T)
+```
+
 Review the transitions for unexpected class IDs, missing areas, or implausible changes. An incorrect legend or inconsistent map coding will carry through to emissions and projections.
 
 ![Land-cover maps displayed with a peat zonation layer](./images/land-cover-maps-with-zonation.png)
@@ -55,6 +75,6 @@ Review the transitions for unexpected class IDs, missing areas, or implausible c
 
 ## Zonation layers
 
-Zonation layers divide the study area into reporting or analysis regions (for example, administrative zones or peat classes). Use the available zone selectors to compare results for a zone or for the whole study area. The **Options** dialog can import the supplied peat map as a zonation layer when land-cover maps are loaded.
+Zonation layers divide the study area into reporting or analysis regions (for example, administrative zones or peat classes). Use the available zone selectors to compare results for a zone or for the whole study area. The **Options** dialog can import the supplied peat map as a zonation layer when land-cover maps are loaded. Zone definitions determine which transitions are grouped together and which zone-specific emission factors may apply downstream.
 
 [Back to the User Manual](/manual)

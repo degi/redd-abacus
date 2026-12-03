@@ -23,10 +23,9 @@ The guide follows the application from spatial inputs through emissions, scenari
 4. Create and compare projection scenarios.
 5. Review NPV values and abatement-cost results.
 
-## Methods and supporting data
+## More documentation
 
 - [Projection workflows and scenario modification guide]({{ '/manual-projection/' | relative_url }})
 - [Economic Trade-Off workflow and opportunity-cost methods]({{ '/manual-economic-trade-off/' | relative_url }})
-- [Methods, calculations, and assumptions]({{ '/background/' | relative_url }})
 - [Input formats, units, and glossary]({{ '/appendix/' | relative_url }})
 - [Citations and supporting sources]({{ '/references/' | relative_url }})

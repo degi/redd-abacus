@@ -8,6 +8,8 @@ permalink: /manual/
 
 REDD-Abacus 2 is a browser-based R Shiny application for exploring land-cover change, estimating associated greenhouse-gas emissions, projecting reference and intervention scenarios, and comparing economic trade-offs. This manual describes the current application, not the legacy Abacus SP installation process.
 
+The workflow moves from mapped land-cover changes to emissions, scenario projections, and economic comparisons. The tab-by-tab guides include both step-by-step instructions and the calculations used in each module.
+
 The hosted application is currently inactive. See [Running the application](#running-the-application) for local setup instructions.
 
 ## Contents
@@ -191,11 +193,14 @@ Use the download controls provided with a table, chart, or map to save its avail
 ## Interpreting results and limitations
 
 - **Use consistent spatial inputs.** Maps must cover the intended area and use class IDs that match the legend. Review transitions for alignment or classification artifacts.
+- **Do not infer causation from transitions.** Observed changes describe mapped patterns; they do not prove why a change occurred or guarantee it will continue.
 - **Prefer local parameters.** Carbon-stock and NPV defaults are estimates based on published/global evidence. They are starting points, not substitutes for local measurements or published values.
 - **Keep accounting boundaries consistent.** The biomass change calculation uses carbon stocks; do not add a soil or peat pool twice. Annual flux factors represent a separate component and need a suitable time interval.
+- **Report omissions.** Carbon-stock and flux inputs may not include every pool, gas, or process. State relevant exclusions; results are not a complete inventory unless all required sources are represented.
 - **Check units and sign conventions.** Biomass-change emissions are positive when carbon stock decreases and negative when it increases. Flux factors and NPV values must use compatible area, time, and currency bases.
 - **Distinguish transition-based curve totals from landscape totals.** The Abatement Cost Curve evaluates only land-cover change transitions (`i ≠ j`) and excludes recurring GHG fluxes from persistent, unchanged land (`i = j`). Check the Abatement Cost Summary panel for persistent and combined flux totals whenever persistent flux emissions exist.
 - **Treat projections as scenarios.** Projected land-cover and emission paths depend on the historical transitions and assumptions supplied. They are not forecasts or guarantees.
+- **Compare compatible scenarios.** Baselines, time horizons, units, and accounting assumptions must be compatible for scenario or abatement comparisons to be meaningful.
 - **Document assumptions.** Record sources, conversion values, scenario changes, chosen periods, and filters used to create each reported result.
 - **Review reference sources.** Use the relevant guides in the [Emission](/manual-emission), [Projection](/manual-projection), and [Economic Trade-Off](/manual-economic-trade-off) sections to inspect methods and citations.
 
@@ -215,6 +220,9 @@ For installation and dependency issues, consult the [project README](https://git
 ## Related pages
 
 - [About REDD-Abacus 2]({{ '/about/' | relative_url }})
-- [Methods and calculations]({{ '/background/' | relative_url }})
+- [Land Cover guide]({{ '/manual-land-cover/' | relative_url }})
+- [Emission guide]({{ '/manual-emission/' | relative_url }})
+- [Projection guide]({{ '/manual-projection/' | relative_url }})
+- [Economic Trade-Off guide]({{ '/manual-economic-trade-off/' | relative_url }})
 - [Data formats and glossary]({{ '/appendix/' | relative_url }})
 - [References and citation]({{ '/references/' | relative_url }})

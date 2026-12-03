@@ -6,6 +6,11 @@ title: Projection Guide
 
 Projection scenarios use historical land-cover transitions to establish a reference trajectory and allow alternative transition assumptions to be compared. Review scenario settings and their zone/period selection before interpreting results.
 
+**On this page**
+
+- [Intervention scenarios](#intervention-scenarios)
+- [Projection summary](#projection-summary)
+
 ## Intervention scenarios
 
 The core land-cover projection is an iterative transition-matrix calculation:
@@ -14,7 +19,7 @@ The core land-cover projection is an iterative transition-matrix calculation:
 L(t + 1) = L(t) × P
 ```
 
-Here, `L(t)` is the land-cover distribution at a time step and `P` is the transition-probability matrix. Scenario settings modify transition probabilities or areas relative to the reference assumptions.
+Here, `L(t)` is a row vector of areas by land-cover class and `P` is the transition-probability matrix. Reference or business-as-usual trajectories extend the transition assumptions used for the baseline. Intervention scenarios change transition probabilities and may apply zonation or carbon-stock settings; scenario rows are normalized where needed. These are conditional scenarios, not predictions of future policy or land use.
 
 To create a scenario, select **Add First Scenario** (or **Add** when scenarios already exist). Give it a name, optionally add a description, and choose the before/after land-cover maps that define its transition period. Set the number of iterations, then choose any zonation maps and flux sources to apply. Select **Add scenario** to create it.
 
@@ -50,6 +55,15 @@ For step-by-step instructions on locks, proportional redistribution, and a worke
 ## Projection summary
 
 Compare projected emissions across the baseline and intervention scenarios. Use the available filters to select a period, zone, scenario, and emission type. Net emissions combine positive emissions and removals; the positive and negative views help show those components separately.
+
+Projected cumulative emissions sum emissions over projection periods. The scenario comparison is:
+
+```text
+emission deviation = scenario cumulative emissions - baseline cumulative emissions
+offset (%) = emission deviation / abs(baseline cumulative emissions) × 100
+```
+
+A negative deviation or offset indicates lower emissions or a larger sink than the baseline; a positive value indicates higher emissions or a smaller sink. Results depend on the historical transitions and assumptions supplied and should not be read as forecasts.
 
 ![Intervention scenario editor and projected emissions](./images/intervention-scenario-overview.png)
 {: width="900" }

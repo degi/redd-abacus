@@ -10,7 +10,7 @@ REDD-Abacus 2 is an interactive R Shiny application for analyzing land-use and l
 
 The application is the modern successor to REDD-Abacus SP, originally developed by the World Agroforestry Centre (ICRAF). This version brings the land-cover, emissions, projection, and economic analysis workflows into a web interface.
 
-The documentation is organized around the current workflow: the [user manual]({{ '/manual/' | relative_url }}) covers running the app and working through its modules; [Methods and Calculations]({{ '/background/' | relative_url }}) explains the documented equations and assumptions; the [appendix]({{ '/appendix/' | relative_url }}) describes common files, columns, and units; and [References and Citation]({{ '/references/' | relative_url }}) lists sources.
+The [user manual]({{ '/manual/' | relative_url }}) explains how to run the app and provides a step-by-step guide with calculation notes for each main tab. The [appendix]({{ '/appendix/' | relative_url }}) describes common files, columns, and units; [References and Citation]({{ '/references/' | relative_url }}) lists sources.
 
 ## Intended use
 
