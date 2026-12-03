@@ -98,3 +98,7 @@ A negative deviation or offset indicates lower emissions or a larger sink than t
 - [Land Cover guide](/manual-land-cover)
 - [Emission guide](/manual-emission)
 - [Projection Scenario Modification]({{ '/ref/modifying-projection-items/' | relative_url }})
+  - [From Historical Transitions to Projected Land-Cover Area]({{ '/ref/modifying-projection-items/#from-historical-transitions' | relative_url }})
+  - [Step-by-Step: Modifying Projection Items]({{ '/ref/modifying-projection-items/#modifying-projection-items' | relative_url }})
+  - [How Edits Affect the Land-Cover Matrix and Future Projected Areas]({{ '/ref/modifying-projection-items/#matrix-and-future-areas' | relative_url }})
+  - [Worked Example]({{ '/ref/modifying-projection-items/#worked-example' | relative_url }})
