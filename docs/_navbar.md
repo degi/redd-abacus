@@ -10,7 +10,7 @@
   * [Projection](/manual-projection)
   * [Projection: Scenario Modification Guide](/ref/Projection_Scenario_Modification)
   * [Economic Trade-Off](/manual-economic-trade-off)
-  * [Economic Trade-Off: Opportunity Cost Methods](/ref/Opportunity_Cost_Basic_Methods)
+  * [Economic Trade-Off: Opportunity Cost Reference](/ref/Opportunity_Cost_Basic_Methods)
   * [Economic Trade-Off: Land Use NPV References](/ref/Land_Use_NPV_References)
   * [Importing and exporting](/manual?id=importing-saving-and-exporting-data)
   * [Troubleshooting](/manual?id=troubleshooting)

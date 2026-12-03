@@ -9,10 +9,18 @@ This guide follows the **Land Cover** tab in the app: load land-cover maps and a
 **On this page**
 
 - [Land Cover Maps](#land-cover-maps)
+  - [Upload maps](#upload-maps)
+  - [Check map and legend data](#check-map-and-legend-data)
+  - [Inspect mapped years](#inspect-mapped-years)
 - [Land Cover Changes](#land-cover-changes)
+  - [Review observed changes](#review-observed-changes)
+  - [Calculate transition probabilities](#calculate-transition-probabilities)
 - [Zonation layers](#zonation-layers)
+  - [Use zonation layers](#use-zonation-layers)
 
 ## Land Cover Maps
+
+### Upload maps
 
 1. Open **Land Cover → Land Cover Maps**.
 2. Drag a map file onto the upload area or select it there. The upload accepts GeoTIFF files (`.tif`/`.tiff`) and shapefiles (`.shp` or a zipped shapefile).
@@ -30,6 +38,8 @@ This guide follows the **Land Cover** tab in the app: load land-cover maps and a
 
 *Set the map type and acquisition year before adding the uploaded file.*
 
+### Check map and legend data
+
 Land-cover rasters should be categorical: their cell values identify classes, not continuous measurements. The raster cell values must correspond to the IDs in your land-cover legend. Keep the same class IDs and meanings across years; otherwise apparent transitions may reflect a changed coding scheme rather than land-cover change.
 
 The legend associates each class ID with its display color, label, and optional description. If preparing a legend CSV, use these column names:
@@ -41,6 +51,8 @@ The legend associates each class ID with its display color, label, and optional 
 | `label` | Short land-cover name |
 | `description` | Optional explanatory text |
 
+### Inspect mapped years
+
 Use the map controls to select or compare available years. Check that the mapped extent, class colors, and labels make sense before continuing. Different map sources may have different resolutions or coordinate reference systems; check the resulting map and transition totals after loading.
 
 ![Two example land-cover maps for 1990 and 1994](./images/land-cover-maps-1990-1994.png)
@@ -50,9 +62,13 @@ Use the map controls to select or compare available years. Check that the mapped
 
 ## Land Cover Changes
 
+### Review observed changes
+
 Choose the observation years and, where available, a zone to inspect the area assigned to each class and the transitions between classes. These summaries provide the historical land-cover-change basis used in later calculations.
 
 Categorical land-cover maps provide class areas at each mapped date. The app compares selected maps to summarize class areas and transitions, optionally by zone. A transition table describes observed change; it does not establish its cause or guarantee that it will continue.
+
+### Calculate transition probabilities
 
 For a transition from class *i* to class *j*, the transition probability is the fraction of the area in class *i* at the first date that is class *j* at the second date:
 
@@ -74,6 +90,8 @@ Review the transitions for unexpected class IDs, missing areas, or implausible c
 *A zonation layer can be loaded alongside land-cover maps for zone-specific analysis.*
 
 ## Zonation layers
+
+### Use zonation layers
 
 Zonation layers divide the study area into reporting or analysis regions (for example, administrative zones or peat classes). Use the available zone selectors to compare results for a zone or for the whole study area. The **Options** dialog can import the supplied peat map as a zonation layer when land-cover maps are loaded. Zone definitions determine which transitions are grouped together and which zone-specific emission factors may apply downstream.
 

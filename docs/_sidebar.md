@@ -8,7 +8,7 @@
   - [Projection](/manual-projection)
     - [Projection Scenario Modification](/ref/Projection_Scenario_Modification)
   - [Economic Trade-Off](/manual-economic-trade-off)
-    - [Opportunity Cost Methods](/ref/Opportunity_Cost_Basic_Methods)
+    - [Opportunity Cost Reference](/ref/Opportunity_Cost_Basic_Methods)
     - [Land Use NPV References](/ref/Land_Use_NPV_References)
 - [Data Formats and Glossary](/appendix)
 - [Citations](/references)
