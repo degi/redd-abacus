@@ -20,11 +20,9 @@ Emission calculations combine changes in biomass carbon stocks with any configur
   - [Combine emission components](#combine-emission-components)
   - [Interpret combined totals](#interpret-combined-totals)
 - [Related pages](#related-pages)
-  - [User Manual](/manual)
   - [Carbon Stock Reference]({{ '/ref/carbon-stock-reference/' | relative_url }})
   - [Peat GHG Flux Factors]({{ '/ref/peat-ghg-flux-factors/' | relative_url }})
   - [Mineral Soil GHG Flux Factors]({{ '/ref/mineral-soil-ghg-flux-factors/' | relative_url }})
-  - [Projection guide](/manual-projection)
 
 ![Emission module documentation and carbon-stock lookup](./images/emission-documentation.png)
 {: width="900" }

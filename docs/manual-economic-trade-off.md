@@ -18,9 +18,6 @@ Use this tab to review per-hectare net present values and compare opportunity co
   - [Set conversion values and threshold](#set-conversion-values-and-threshold)
   - [Calculate abatement cost](#calculate-abatement-cost)
 - [Related pages](#related-pages)
-  - [User Manual](/manual)
-  - [Emission guide](/manual-emission)
-  - [Projection guide](/manual-projection)
   - [Opportunity Cost Reference]({{ '/ref/opportunity-cost-basic-methods/' | relative_url }})
   - [Land Use NPV References]({{ '/ref/land-use-npv-references/' | relative_url }})
 

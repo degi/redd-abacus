@@ -17,12 +17,6 @@ This guide follows the **Land Cover** tab in the app: load land-cover maps and a
   - [Calculate transition probabilities](#calculate-transition-probabilities)
 - [Zonation layers](#zonation-layers)
   - [Use zonation layers](#use-zonation-layers)
-- [Related pages](#related-pages)
-  - [User Manual](/manual)
-  - [Emission guide](/manual-emission)
-  - [Projection guide](/manual-projection)
-  - [Data formats and glossary](/appendix)
-
 ## Land Cover Maps
 
 ### Upload maps

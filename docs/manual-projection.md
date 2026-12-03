@@ -16,9 +16,6 @@ Projection scenarios use historical land-cover transitions to establish a refere
   - [Compare scenario emissions](#compare-scenario-emissions)
   - [Interpret deviations and offsets](#interpret-deviations-and-offsets)
 - [Related pages](#related-pages)
-  - [User Manual](/manual)
-  - [Land Cover guide](/manual-land-cover)
-  - [Emission guide](/manual-emission)
   - [Projection Scenario Modification]({{ '/ref/modifying-projection-items/' | relative_url }})
 
 ## Intervention scenarios
