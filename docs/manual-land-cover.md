@@ -17,6 +17,11 @@ This guide follows the **Land Cover** tab in the app: load land-cover maps and a
   - [Calculate transition probabilities](#calculate-transition-probabilities)
 - [Zonation layers](#zonation-layers)
   - [Use zonation layers](#use-zonation-layers)
+- [Related pages](#related-pages)
+  - [User Manual](/manual)
+  - [Emission guide](/manual-emission)
+  - [Projection guide](/manual-projection)
+  - [Data formats and glossary](/appendix)
 
 ## Land Cover Maps
 
@@ -95,4 +100,9 @@ Review the transitions for unexpected class IDs, missing areas, or implausible c
 
 Zonation layers divide the study area into reporting or analysis regions (for example, administrative zones or peat classes). Use the available zone selectors to compare results for a zone or for the whole study area. The **Options** dialog can import the supplied peat map as a zonation layer when land-cover maps are loaded. Zone definitions determine which transitions are grouped together and which zone-specific emission factors may apply downstream.
 
-[Back to the User Manual](/manual)
+## Related pages
+
+- [User Manual](/manual)
+- [Emission guide](/manual-emission)
+- [Projection guide](/manual-projection)
+- [Data formats and glossary](/appendix)

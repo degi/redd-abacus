@@ -15,6 +15,11 @@ Projection scenarios use historical land-cover transitions to establish a refere
 - [Projection summary](#projection-summary)
   - [Compare scenario emissions](#compare-scenario-emissions)
   - [Interpret deviations and offsets](#interpret-deviations-and-offsets)
+- [Related pages](#related-pages)
+  - [User Manual](/manual)
+  - [Land Cover guide](/manual-land-cover)
+  - [Emission guide](/manual-emission)
+  - [Projection Scenario Modification]({{ '/ref/modifying-projection-items/' | relative_url }})
 
 ## Intervention scenarios
 
@@ -90,4 +95,9 @@ A negative deviation or offset indicates lower emissions or a larger sink than t
 
 *Compare cumulative emission trajectories and summary metrics across scenarios.*
 
-[Back to the User Manual](/manual)
+## Related pages
+
+- [User Manual](/manual)
+- [Land Cover guide](/manual-land-cover)
+- [Emission guide](/manual-emission)
+- [Projection Scenario Modification]({{ '/ref/modifying-projection-items/' | relative_url }})
