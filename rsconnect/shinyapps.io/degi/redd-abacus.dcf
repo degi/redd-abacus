@@ -1,0 +1,10 @@
+name: redd-abacus
+title:
+username: degi
+account: degi
+server: shinyapps.io
+hostUrl: https://api.shinyapps.io/v1
+appId: 18472192
+bundleId:
+url: https://degi.shinyapps.io/redd-abacus/
+version: 1

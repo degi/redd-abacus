@@ -5,11 +5,12 @@ title: REDD-Abacus 2 Documentation
 
 REDD-Abacus 2 is a Shiny application for analyzing land-cover change, greenhouse-gas emissions, projections, and economic trade-offs.
 
-The hosted application is currently inactive. See the [user manual]({{ '/manual/' | relative_url }}) to run REDD-Abacus 2 locally.
+- **Application & source code:** [https://github.com/degi/redd-abacus](https://github.com/degi/redd-abacus) — launch in R with `shiny::runGitHub("redd-abacus", "degi")` or follow the [local setup instructions]({{ '/manual/#running-the-application' | relative_url }}).
 
 ## Start here
 
 - [Run the application and follow the step-by-step guide]({{ '/manual/' | relative_url }})
+- [Get the app and source code on GitHub](https://github.com/degi/redd-abacus)
 - [Learn about REDD-Abacus 2]({{ '/about/' | relative_url }})
 
 ## Analysis workflow
@@ -24,8 +25,8 @@ The guide follows the application from spatial inputs through emissions, scenari
 
 ## Methods and supporting data
 
+- [Modifying projection items & land-cover transitions]({{ '/ref/modifying-projection-items/' | relative_url }})
+- [Basic methods for estimating opportunity cost]({{ '/ref/opportunity-cost-basic-methods/' | relative_url }})
 - [Methods, calculations, and assumptions]({{ '/background/' | relative_url }})
 - [Input formats, units, and glossary]({{ '/appendix/' | relative_url }})
 - [Citations and published reference tables]({{ '/references/' | relative_url }})
-
-The legacy [REDD-Abacus SP manual](https://github.com/degi/redd-abacus/blob/main/docs/old_abacus1_manual/abacus_manual.md) is available for historical context. Its installation and interface steps apply to an older application and are not instructions for REDD-Abacus 2.

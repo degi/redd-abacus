@@ -341,3 +341,247 @@ warp_stars_to_grid <- function(map, reference, no_data = NA) {
   NULL
 }
 
+#' Parse GHG Flux Factor Rows
+#'
+#' Pre-parses `applies_to` token strings (`lc:...`, `z:<rid>:<zid>`, bare IDs)
+#' into structured land-cover and zonation filter specifications.
+#'
+#' @param df_clean Filtered data frame containing `applies_to`, `efactor`, and `source`.
+#' @param all_id Sentinel ID representing "All" (default `-999`).
+#' @return A list of parsed factor row specifications.
+parse_ghg_flux_rows <- function(df_clean, all_id = -999) {
+  all_id_chr <- as.character(all_id)
+  lapply(seq_len(nrow(df_clean)), function(r) {
+    applies <- trimws(as.character(df_clean$applies_to[r]))
+    tokens <- trimws(unlist(strsplit(applies, ";")))
+    tokens <- tokens[nzchar(tokens)]
+
+    lc_tokens <- tokens[grepl("^lc:", tokens)]
+    lc_ids <- sub("^lc:", "", lc_tokens)
+    bare <- tokens[!grepl("^(lc|z):", tokens)]
+    lc_ids <- c(lc_ids, bare)
+    lc_ids <- lc_ids[nzchar(lc_ids)]
+
+    lc_restricted <- (length(lc_ids) > 0L) && !(all_id_chr %in% lc_ids)
+    target_lc <- if (lc_restricted) unique(lc_ids) else NULL
+
+    z_tokens <- tokens[grepl("^z:", tokens)]
+    zone_map_targets <- list()
+    if (length(z_tokens) > 0L) {
+      for (zt in z_tokens) {
+        parts <- strsplit(zt, ":")[[1]]
+        if (length(parts) >= 3L) {
+          rid <- parts[2]
+          zid <- parts[3]
+          zone_map_targets[[rid]] <- c(zone_map_targets[[rid]], zid)
+        }
+      }
+    }
+
+    list(
+      efactor = df_clean$efactor[r],
+      source = df_clean$source[r],
+      lc_restricted = lc_restricted,
+      target_lc = target_lc,
+      zone_map_targets = zone_map_targets
+    )
+  })
+}
+
+#' Compute GHG Flux Emission Raster Values
+#'
+#' Evaluates time-averaged non-biomass GHG flux emissions `(EF_t1 + EF_t2) * period_year / 2`
+#' across valid (non-NA) raster cells. Within each source, overlapping factors are
+#' averaged; across distinct sources, factors are summed.
+#'
+#' Uses unique `(land_cover, zone...)` tuple evaluation when the Cartesian product
+#' of unique class/zone levels is compact (`<= 250000`), avoiding full-raster
+#' character allocations and repeated pixel-by-pixel scans.
+#'
+#' @param raw1 Vector of land-cover IDs at time 1.
+#' @param raw2 Vector of land-cover IDs at time 2.
+#' @param z_raw_list Named list of aligned zonation raster vectors keyed by record ID.
+#' @param parsed_rows List returned by `parse_ghg_flux_rows()`.
+#' @param period_year Numeric period length in years.
+#' @param all_id Sentinel ID representing "All" (default `-999`).
+#' @return List with numeric vector `values` (length `length(raw1)`), `total_pos`, and `total_neg`.
+compute_ghg_flux_values <- function(raw1, raw2, z_raw_list, parsed_rows, period_year, all_id = -999) {
+  N <- length(raw1)
+  if (is.factor(raw1)) raw1 <- as.character(raw1)
+  if (is.factor(raw2)) raw2 <- as.character(raw2)
+
+  valid_idx <- which(!is.na(raw1) & !is.na(raw2))
+  n_valid <- length(valid_idx)
+  if (n_valid == 0L || length(parsed_rows) == 0L) {
+    return(list(values = rep(NA_real_, N), total_pos = 0, total_neg = 0))
+  }
+
+  v1_v <- raw1[valid_idx]
+  v2_v <- raw2[valid_idx]
+  u_lc <- sort(unique(c(unique(v1_v), unique(v2_v))))
+  u_lc_chr <- as.character(u_lc)
+  n_lc <- length(u_lc)
+  lc1_idx <- match(v1_v, u_lc)
+  lc2_idx <- match(v2_v, u_lc)
+
+  all_id_chr <- as.character(all_id)
+  has_any_zone <- length(z_raw_list) > 0L
+  first_z_key <- if (has_any_zone) names(z_raw_list)[[1]] else NULL
+
+  # Collect only zone layers actually referenced (resolving missing IDs to the first zone layer)
+  ref_rids <- unique(unlist(lapply(parsed_rows, function(pr) names(pr$zone_map_targets)), use.names = FALSE))
+  rid_to_zkey <- list()
+  z_encoded <- list()
+  for (rid in ref_rids) {
+    zkey <- if (!is.null(z_raw_list[[rid]])) rid else if (has_any_zone) first_z_key else NULL
+    rid_to_zkey[[rid]] <- zkey
+    if (!is.null(zkey) && is.null(z_encoded[[zkey]])) {
+      vz_v <- z_raw_list[[zkey]][valid_idx]
+      if (is.factor(vz_v)) vz_v <- as.character(vz_v)
+      u_z_non_na <- sort(unique(vz_v[!is.na(vz_v)]))
+      u_z_chr <- c(as.character(u_z_non_na), NA_character_)
+      z_encoded[[zkey]] <- list(
+        u_z_chr = u_z_chr,
+        z_idx = match(vz_v, u_z_non_na, nomatch = length(u_z_non_na) + 1L)
+      )
+    }
+  }
+
+  prod_dim <- as.numeric(n_lc) * prod(vapply(z_encoded, function(z) as.numeric(length(z$u_z_chr)), numeric(1)))
+  unique_sources <- unique(vapply(parsed_rows, function(pr) pr$source, character(1)))
+  src_groups <- lapply(unique_sources, function(s) which(vapply(parsed_rows, function(pr) pr$source == s, logical(1))))
+
+  if (is.finite(prod_dim) && prod_dim <= 250000) {
+    cidx1 <- lc1_idx
+    cidx2 <- lc2_idx
+    stride <- n_lc
+    for (zkey in names(z_encoded)) {
+      zi <- z_encoded[[zkey]]$z_idx
+      cidx1 <- cidx1 + stride * (zi - 1L)
+      cidx2 <- cidx2 + stride * (zi - 1L)
+      stride <- stride * length(z_encoded[[zkey]]$u_z_chr)
+    }
+
+    active_cidx <- sort(unique(c(unique(cidx1), unique(cidx2))))
+    n_combo <- length(active_cidx)
+
+    rem <- active_cidx - 1L
+    combo_lc_idx <- (rem %% n_lc) + 1L
+    rem <- rem %/% n_lc
+    combo_lc_chr <- u_lc_chr[combo_lc_idx]
+
+    combo_z_chr <- list()
+    for (zkey in names(z_encoded)) {
+      u_z_chr <- z_encoded[[zkey]]$u_z_chr
+      nz <- length(u_z_chr)
+      zi <- (rem %% nz) + 1L
+      rem <- rem %/% nz
+      combo_z_chr[[zkey]] <- u_z_chr[zi]
+    }
+
+    row_zone_hits <- lapply(parsed_rows, function(pr) {
+      if (length(pr$zone_map_targets) == 0L) return(rep(TRUE, n_combo))
+      z_hit <- rep(TRUE, n_combo)
+      for (rid in names(pr$zone_map_targets)) {
+        zkey <- rid_to_zkey[[rid]]
+        if (is.null(zkey)) return(rep(FALSE, n_combo))
+        vz_c <- combo_z_chr[[zkey]]
+        target_zids <- unique(pr$zone_map_targets[[rid]])
+        if (all_id_chr %in% target_zids) {
+          z_hit <- z_hit & (!is.na(vz_c) & vz_c != "0")
+        } else {
+          z_hit <- z_hit & (!is.na(vz_c) & (vz_c %in% target_zids))
+        }
+      }
+      z_hit
+    })
+
+    combo_ef <- numeric(n_combo)
+    for (idx_vec in src_groups) {
+      s_sum <- numeric(n_combo)
+      s_cnt <- integer(n_combo)
+      for (idx in idx_vec) {
+        pr <- parsed_rows[[idx]]
+        hit <- row_zone_hits[[idx]]
+        if (pr$lc_restricted) {
+          hit <- hit & (combo_lc_chr %in% pr$target_lc)
+        }
+        if (any(hit)) {
+          s_sum[hit] <- s_sum[hit] + pr$efactor
+          s_cnt[hit] <- s_cnt[hit] + 1L
+        }
+      }
+      has <- s_cnt > 0L
+      if (any(has)) {
+        combo_ef[has] <- combo_ef[has] + (s_sum[has] / s_cnt[has])
+      }
+    }
+
+    ef_table <- numeric(as.integer(prod_dim))
+    ef_table[active_cidx] <- combo_ef
+    vals_valid <- (ef_table[cidx1] + ef_table[cidx2]) * (period_year / 2)
+  } else {
+    # Fallback for ultra-high-cardinality multi-zone combinations (still valid-pixel & integer-indexed)
+    row_zone_hits <- lapply(parsed_rows, function(pr) {
+      if (length(pr$zone_map_targets) == 0L) return(TRUE)
+      z_hit <- TRUE
+      for (rid in names(pr$zone_map_targets)) {
+        zkey <- rid_to_zkey[[rid]]
+        if (is.null(zkey)) return(rep(FALSE, n_valid))
+        ze <- z_encoded[[zkey]]
+        target_zids <- unique(pr$zone_map_targets[[rid]])
+        u_hit <- if (all_id_chr %in% target_zids) {
+          !is.na(ze$u_z_chr) & ze$u_z_chr != "0"
+        } else {
+          !is.na(ze$u_z_chr) & (ze$u_z_chr %in% target_zids)
+        }
+        z_hit <- z_hit & u_hit[ze$z_idx]
+      }
+      z_hit
+    })
+
+    total_ef_1 <- numeric(n_valid)
+    total_ef_2 <- numeric(n_valid)
+    for (idx_vec in src_groups) {
+      sum_ef_1 <- numeric(n_valid)
+      cnt_ef_1 <- integer(n_valid)
+      sum_ef_2 <- numeric(n_valid)
+      cnt_ef_2 <- integer(n_valid)
+      for (idx in idx_vec) {
+        pr <- parsed_rows[[idx]]
+        ef_val <- pr$efactor
+        zm <- row_zone_hits[[idx]]
+        if (pr$lc_restricted) {
+          lc_u_hit <- u_lc_chr %in% pr$target_lc
+          h1 <- which(zm & lc_u_hit[lc1_idx])
+          h2 <- which(zm & lc_u_hit[lc2_idx])
+        } else {
+          h1 <- if (length(zm) == 1L) { if (zm) seq_len(n_valid) else integer(0) } else which(zm)
+          h2 <- h1
+        }
+        if (length(h1) > 0L) {
+          sum_ef_1[h1] <- sum_ef_1[h1] + ef_val
+          cnt_ef_1[h1] <- cnt_ef_1[h1] + 1L
+        }
+        if (length(h2) > 0L) {
+          sum_ef_2[h2] <- sum_ef_2[h2] + ef_val
+          cnt_ef_2[h2] <- cnt_ef_2[h2] + 1L
+        }
+      }
+      has1 <- cnt_ef_1 > 0L
+      if (any(has1)) total_ef_1[has1] <- total_ef_1[has1] + sum_ef_1[has1] / cnt_ef_1[has1]
+      has2 <- cnt_ef_2 > 0L
+      if (any(has2)) total_ef_2[has2] <- total_ef_2[has2] + sum_ef_2[has2] / cnt_ef_2[has2]
+    }
+    vals_valid <- (total_ef_1 + total_ef_2) * (period_year / 2)
+  }
+
+  mo_vals <- rep(NA_real_, N)
+  mo_vals[valid_idx] <- vals_valid
+  list(
+    values = mo_vals,
+    total_pos = sum(vals_valid[vals_valid > 0], na.rm = TRUE),
+    total_neg = abs(sum(vals_valid[vals_valid < 0], na.rm = TRUE))
+  )
+}
+

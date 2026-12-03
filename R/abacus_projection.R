@@ -474,6 +474,157 @@ trend_to_abacus <- function(trend_df, lc_list_df = NULL, lc_changes = NULL, n_it
   ab
 }
 
+#' Normalize scenario TPM data frame columns
+#'
+#' @param sc_tpm Optional scenario TPM data.frame or list of records.
+#' @return Cleaned data.frame or NULL.
+normalize_scenario_tpm_df <- function(sc_tpm) {
+  if (is.null(sc_tpm) || length(sc_tpm) == 0) return(NULL)
+  if (!is.data.frame(sc_tpm)) {
+    sc_tpm <- tryCatch(do.call(rbind, lapply(sc_tpm, as.data.frame, stringsAsFactors = FALSE)), error = function(e) NULL)
+  }
+  if (is.null(sc_tpm) || !is.data.frame(sc_tpm) || nrow(sc_tpm) == 0) return(NULL)
+  if (!all(c("lc1_id", "lc2_id", "r") %in% names(sc_tpm))) return(NULL)
+
+  df <- sc_tpm
+  if (!("zone_id" %in% names(df))) df$zone_id <- 0L
+  if (!("iteration" %in% names(df))) df$iteration <- 0L
+  df$zone_id <- suppressWarnings(as.integer(df$zone_id))
+  df$zone_id[is.na(df$zone_id)] <- 0L
+  df$lc1_id <- suppressWarnings(as.integer(df$lc1_id))
+  df$lc2_id <- suppressWarnings(as.integer(df$lc2_id))
+  df$r <- suppressWarnings(as.numeric(df$r))
+  df$iteration <- suppressWarnings(as.integer(df$iteration))
+  df$iteration[is.na(df$iteration)] <- 0L
+  df <- df[!is.na(df$lc1_id) & !is.na(df$lc2_id) & is.finite(df$r), , drop = FALSE]
+  if (nrow(df) == 0) NULL else df
+}
+
+#' Expand baseline TPM and area tables to support all scenario transitions
+#'
+#' Mirrors `ensure_baseline_supports_scenario()` in `abacus.js`: adds zero-rate
+#' transitions for new `(zone_id, lc1_id, lc2_id)` pairs, persistent self-transitions
+#' (`r = 1`) for new destination land covers, and zero-area rows for new categories.
+#'
+#' @param base_tpm Baseline TPM data.frame (zone_id, lc1_id, lc2_id, r).
+#' @param lc_area Initial land cover area data.frame (zone_id, lc1_id, area).
+#' @param sc_tpm_df Normalized scenario TPM data.frame.
+#' @return List with updated `base_tpm` and `lc_area`.
+ensure_baseline_supports_scenario_r <- function(base_tpm, lc_area, sc_tpm_df) {
+  if (is.null(sc_tpm_df) || nrow(sc_tpm_df) == 0) {
+    return(list(base_tpm = base_tpm, lc_area = lc_area))
+  }
+  base_zones <- unique(base_tpm$zone_id)
+  expand_zero <- length(base_zones) > 0 && !(0L %in% base_zones)
+
+  expanded <- lapply(seq_len(nrow(sc_tpm_df)), function(idx) {
+    zid_sc <- sc_tpm_df$zone_id[idx]
+    tz <- if (zid_sc == 0L && expand_zero) base_zones else zid_sc
+    data.frame(
+      zone_id = tz,
+      lc1_id = sc_tpm_df$lc1_id[idx],
+      lc2_id = sc_tpm_df$lc2_id[idx],
+      stringsAsFactors = FALSE
+    )
+  })
+  pairs <- unique(do.call(rbind, expanded))
+
+  orig_out_keys <- paste(base_tpm$zone_id, base_tpm$lc1_id, sep = "_")
+  tpm_keys <- paste(base_tpm$zone_id, base_tpm$lc1_id, base_tpm$lc2_id, sep = "_")
+  pair_keys <- paste(pairs$zone_id, pairs$lc1_id, pairs$lc2_id, sep = "_")
+  miss_tpm <- !(pair_keys %in% tpm_keys)
+  if (any(miss_tpm)) {
+    add_tpm <- pairs[miss_tpm, , drop = FALSE]
+    add_tpm$r <- 0
+    base_tpm <- rbind(base_tpm, add_tpm[, c("zone_id", "lc1_id", "lc2_id", "r"), drop = FALSE])
+  }
+
+  tpm_keys_after <- paste(base_tpm$zone_id, base_tpm$lc1_id, base_tpm$lc2_id, sep = "_")
+  dest_pairs <- unique(pairs[, c("zone_id", "lc2_id"), drop = FALSE])
+  dest_keys <- paste(dest_pairs$zone_id, dest_pairs$lc2_id, sep = "_")
+  self_keys <- paste(dest_pairs$zone_id, dest_pairs$lc2_id, dest_pairs$lc2_id, sep = "_")
+  miss_dest_out <- !(dest_keys %in% orig_out_keys) & !(self_keys %in% tpm_keys_after)
+  if (any(miss_dest_out)) {
+    add_self <- data.frame(
+      zone_id = dest_pairs$zone_id[miss_dest_out],
+      lc1_id = dest_pairs$lc2_id[miss_dest_out],
+      lc2_id = dest_pairs$lc2_id[miss_dest_out],
+      r = 1,
+      stringsAsFactors = FALSE
+    )
+    base_tpm <- rbind(base_tpm, add_self)
+  }
+
+  area_keys <- paste(lc_area$zone_id, lc_area$lc1_id, sep = "_")
+  cand_area <- unique(rbind(
+    data.frame(zone_id = pairs$zone_id, lc1_id = pairs$lc1_id, stringsAsFactors = FALSE),
+    data.frame(zone_id = pairs$zone_id, lc1_id = pairs$lc2_id, stringsAsFactors = FALSE)
+  ))
+  cand_keys <- paste(cand_area$zone_id, cand_area$lc1_id, sep = "_")
+  miss_area <- !(cand_keys %in% area_keys)
+  if (any(miss_area)) {
+    add_area <- cand_area[miss_area, , drop = FALSE]
+    add_area$area <- 0
+    lc_area <- rbind(lc_area, add_area[, c("zone_id", "lc1_id", "area"), drop = FALSE])
+  }
+
+  list(base_tpm = base_tpm, lc_area = lc_area)
+}
+
+#' Compute GHG flux emissions for projected transitions
+#'
+#' Aggregates emission factors across active sources per `(zone_id, lc_id)`
+#' before zone fallback, matching `get_carbon_emission()` in `abacus.js`.
+#'
+#' @param all_transitions Data.frame of projected transitions (`zone_id`, `lc1_id`, `lc2_id`, `trans_area`).
+#' @param abacus_data Abacus project list containing `other_emission_factor` and `project` dates.
+#' @return Numeric vector of GHG flux emissions (`emission_other`).
+compute_other_emission_r <- function(all_transitions, abacus_data) {
+  n_rows <- nrow(all_transitions)
+  if (n_rows == 0) return(numeric(0))
+  ot_df <- abacus_data$other_emission_factor
+  if (is.null(ot_df) || !is.data.frame(ot_df) || nrow(ot_df) == 0) {
+    return(rep(0, n_rows))
+  }
+
+  d1 <- as_iso_date(if (!is.null(abacus_data$project)) abacus_data$project$date1 else NULL, 2000)
+  d2 <- as_iso_date(if (!is.null(abacus_data$project)) abacus_data$project$date2 else NULL, 2010)
+  weeks <- round(as.numeric(difftime(d2, d1, units = "days")) / 7)
+  p_yr <- round(weeks / 52.25)
+  if (is.na(p_yr) || p_yr <= 0) p_yr <- 1
+
+  ot_clean <- ot_df
+  if (!("zone_id" %in% names(ot_clean))) ot_clean$zone_id <- 0L
+  ot_clean$zone_id <- suppressWarnings(as.integer(ot_clean$zone_id))
+  ot_clean$zone_id[is.na(ot_clean$zone_id)] <- 0L
+  ot_clean$lc_id <- suppressWarnings(as.integer(ot_clean$lc_id))
+  ot_clean$efactor <- suppressWarnings(as.numeric(ot_clean$efactor))
+  ot_clean <- ot_clean[!is.na(ot_clean$lc_id) & is.finite(ot_clean$efactor), , drop = FALSE]
+  if (nrow(ot_clean) == 0) return(rep(0, n_rows))
+
+  # Sum emission factors across all active sources for the same (zone_id, lc_id)
+  ot_agg <- stats::aggregate(efactor ~ zone_id + lc_id, data = ot_clean, FUN = sum)
+  ot_global <- ot_agg[ot_agg$zone_id == 0L, , drop = FALSE]
+  k_ref <- paste(ot_agg$zone_id, ot_agg$lc_id, sep = "_")
+
+  get_ef <- function(zids, lcids) {
+    k_target <- paste(zids, lcids, sep = "_")
+    m <- match(k_target, k_ref)
+    ef <- ot_agg$efactor[m]
+    na_idx <- which(is.na(ef))
+    if (length(na_idx) > 0 && nrow(ot_global) > 0) {
+      m0 <- match(lcids[na_idx], ot_global$lc_id)
+      ef[na_idx] <- ot_global$efactor[m0]
+    }
+    ef[is.na(ef)] <- 0
+    ef * p_yr
+  }
+
+  ef1 <- get_ef(all_transitions$zone_id, all_transitions$lc1_id)
+  ef2 <- get_ef(all_transitions$zone_id, all_transitions$lc2_id)
+  ((ef1 + ef2) * all_transitions$trans_area) / 2
+}
+
 #' Calculate REDD-Abacus baseline or scenario emissions directly in R
 #'
 #' Replicates the abacus.js projection and emission engine in R so that
@@ -531,35 +682,41 @@ calculate_abacus_emission <- function(abacus_data, scenario_tpm = NULL, n_iterat
     if (is.na(n) || n < 1L) n <- 4L
   }
 
-  sc_tpm_df <- if (!is.null(scenario_tpm) && is.data.frame(scenario_tpm) && nrow(scenario_tpm) > 0) scenario_tpm else NULL
+  sc_tpm_df <- normalize_scenario_tpm_df(scenario_tpm)
+  if (!is.null(sc_tpm_df) && nrow(sc_tpm_df) > 0) {
+    supported <- ensure_baseline_supports_scenario_r(base_tpm, lc_area, sc_tpm_df)
+    base_tpm <- supported$base_tpm
+    lc_area <- supported$lc_area
+  }
 
   current_area <- lc_area
   transitions_list <- list()
+
+  # Pre-compute key presence in scenario TPM so zone 0 fallback matches abacus.js get_sc_r()
+  sc_exact_keys <- if (!is.null(sc_tpm_df) && nrow(sc_tpm_df) > 0) {
+    paste(sc_tpm_df$zone_id, sc_tpm_df$lc1_id, sc_tpm_df$lc2_id, sep = "_")
+  } else character(0)
 
   for (i in 0:n) {
     step_df <- merge(base_tpm, current_area, by = c("zone_id", "lc1_id"), all.x = TRUE)
     step_df$area[is.na(step_df$area)] <- 0
 
     if (!is.null(sc_tpm_df) && nrow(sc_tpm_df) > 0) {
-      sc_sub <- sc_tpm_df[sc_tpm_df$iteration <= i, , drop = FALSE]
-      if (nrow(sc_sub) > 0) {
+      step_exact_keys <- paste(step_df$zone_id, step_df$lc1_id, step_df$lc2_id, sep = "_")
+      step_zero_keys <- paste(0L, step_df$lc1_id, step_df$lc2_id, sep = "_")
+      has_exact_any <- step_exact_keys %in% sc_exact_keys
+
+      sc_sub_idx <- which(sc_tpm_df$iteration <= i)
+      if (length(sc_sub_idx) > 0) {
+        sc_sub <- sc_tpm_df[sc_sub_idx, , drop = FALSE]
         sc_sub <- sc_sub[order(sc_sub$iteration, decreasing = TRUE), , drop = FALSE]
-        m_key_step <- paste(step_df$zone_id, step_df$lc1_id, step_df$lc2_id, sep = "_")
-        m_key_sc   <- paste(sc_sub$zone_id, sc_sub$lc1_id, sc_sub$lc2_id, sep = "_")
-        match_idx  <- match(m_key_step, m_key_sc)
-        has_match  <- !is.na(match_idx)
+        sc_sub_keys <- paste(sc_sub$zone_id, sc_sub$lc1_id, sc_sub$lc2_id, sep = "_")
+
+        target_keys <- ifelse(has_exact_any, step_exact_keys, step_zero_keys)
+        match_idx <- match(target_keys, sc_sub_keys)
+        has_match <- !is.na(match_idx)
         if (any(has_match)) {
           step_df$r[has_match] <- sc_sub$r[match_idx[has_match]]
-        }
-        # Fallback to zone 0 ("All zones") for transitions not matched specifically
-        no_match <- which(!has_match)
-        if (length(no_match) > 0) {
-          m_key_step0 <- paste(0, step_df$lc1_id[no_match], step_df$lc2_id[no_match], sep = "_")
-          match_idx0  <- match(m_key_step0, m_key_sc)
-          has_match0  <- !is.na(match_idx0)
-          if (any(has_match0)) {
-            step_df$r[no_match[has_match0]] <- sc_sub$r[match_idx0[has_match0]]
-          }
         }
       }
     }
@@ -577,89 +734,78 @@ calculate_abacus_emission <- function(abacus_data, scenario_tpm = NULL, n_iterat
   all_transitions <- do.call(rbind, transitions_list)
 
   cstock_df <- abacus_data$carbonstock
-  c_map <- numeric(0)
+  if ((is.null(cstock_df) || !is.data.frame(cstock_df) || nrow(cstock_df) == 0) &&
+      !is.null(abacus_data$landcover) && is.data.frame(abacus_data$landcover) &&
+      "c" %in% names(abacus_data$landcover)) {
+    cstock_df <- abacus_data$landcover
+  }
+
+  c_iter_map <- numeric(0)
+  c_zone_map <- numeric(0)
   c_global_map <- numeric(0)
-  if (!is.null(cstock_df) && nrow(cstock_df) > 0) {
+  if (!is.null(cstock_df) && is.data.frame(cstock_df) && nrow(cstock_df) > 0) {
     if ("scenario_id" %in% names(cstock_df)) {
       cstock_df <- cstock_df[cstock_df$scenario_id == 0 | is.na(cstock_df$scenario_id), , drop = FALSE]
     }
-    has_czid <- "zone_id" %in% names(cstock_df) && any(cstock_df$zone_id != 0)
-    if (has_czid) {
-      k_c <- paste(cstock_df$zone_id, cstock_df$lc_id, sep = "_")
-      c_map <- stats::setNames(cstock_df$c, k_c)
-      c_glob <- cstock_df[cstock_df$zone_id == 0, , drop = FALSE]
-      if (nrow(c_glob) > 0) {
+    if (nrow(cstock_df) > 0) {
+      if (!("zone_id" %in% names(cstock_df))) cstock_df$zone_id <- 0L
+      if (!("iteration_id" %in% names(cstock_df))) cstock_df$iteration_id <- 0L
+      cstock_df$zone_id <- suppressWarnings(as.integer(cstock_df$zone_id))
+      cstock_df$zone_id[is.na(cstock_df$zone_id)] <- 0L
+      cstock_df$iteration_id <- suppressWarnings(as.integer(cstock_df$iteration_id))
+      cstock_df$iteration_id[is.na(cstock_df$iteration_id)] <- 0L
+      cstock_df$lc_id <- suppressWarnings(as.integer(cstock_df$lc_id))
+      cstock_df$c <- suppressWarnings(as.numeric(cstock_df$c))
+      cstock_df <- cstock_df[!is.na(cstock_df$lc_id) & is.finite(cstock_df$c), , drop = FALSE]
+
+      if (nrow(cstock_df) > 0) {
+        c_iter_map <- stats::setNames(
+          cstock_df$c,
+          paste(cstock_df$lc_id, cstock_df$zone_id, cstock_df$iteration_id, sep = "_")
+        )
+        c_z0 <- cstock_df[cstock_df$iteration_id == 0L, , drop = FALSE]
+        if (nrow(c_z0) > 0) {
+          c_zone_map <- stats::setNames(c_z0$c, paste(c_z0$lc_id, c_z0$zone_id, sep = "_"))
+        }
+        c_glob <- cstock_df[cstock_df$zone_id == 0L & cstock_df$iteration_id == 0L, , drop = FALSE]
+        if (nrow(c_glob) == 0) c_glob <- cstock_df
         c_global_map <- stats::setNames(c_glob$c, as.character(c_glob$lc_id))
       }
-    } else {
-      c_global_map <- stats::setNames(cstock_df$c, as.character(cstock_df$lc_id))
     }
   }
 
-  get_c_val <- function(zids, lc_ids) {
-    if (length(c_map) > 0) {
-      k <- paste(zids, lc_ids, sep = "_")
-      vals <- c_map[k]
-      na_idx <- which(is.na(vals))
-      if (length(na_idx) > 0) {
-        vals[na_idx] <- c_global_map[as.character(lc_ids[na_idx])]
-      }
-      vals[is.na(vals)] <- 0
-      vals
-    } else if (length(c_global_map) > 0) {
-      vals <- c_global_map[as.character(lc_ids)]
-      vals[is.na(vals)] <- 0
-      vals
-    } else {
-      rep(0, length(lc_ids))
+  get_c_val <- function(zids, lc_ids, iters) {
+    n_v <- length(lc_ids)
+    vals <- rep(NA_real_, n_v)
+    if (length(c_iter_map) > 0) {
+      vals <- unname(c_iter_map[paste(lc_ids, zids, iters, sep = "_")])
     }
+    na_idx <- which(is.na(vals))
+    if (length(na_idx) > 0 && length(c_zone_map) > 0) {
+      vals[na_idx] <- unname(c_zone_map[paste(lc_ids[na_idx], zids[na_idx], sep = "_")])
+    }
+    na_idx <- which(is.na(vals))
+    if (length(na_idx) > 0 && length(c_global_map) > 0) {
+      vals[na_idx] <- unname(c_global_map[as.character(lc_ids[na_idx])])
+    }
+    vals[is.na(vals)] <- 0
+    vals
   }
 
-  c1 <- get_c_val(all_transitions$zone_id, all_transitions$lc1_id)
-  c2 <- get_c_val(all_transitions$zone_id, all_transitions$lc2_id)
+  c1 <- get_c_val(all_transitions$zone_id, all_transitions$lc1_id, all_transitions$iteration)
+  c2 <- get_c_val(all_transitions$zone_id, all_transitions$lc2_id, all_transitions$iteration)
   c_emission <- ((c1 - c2) * all_transitions$trans_area * 44) / 12
+  other_emission <- compute_other_emission_r(all_transitions, abacus_data)
 
-  other_emission <- rep(0, nrow(all_transitions))
-  ot_df <- abacus_data$other_emission_factor
-  if (!is.null(ot_df) && is.data.frame(ot_df) && nrow(ot_df) > 0) {
-    d1 <- tryCatch(as.Date(abacus_data$project$date1), error = function(e) as.Date("2000-01-01"))
-    d2 <- tryCatch(as.Date(abacus_data$project$date2), error = function(e) as.Date("2010-01-01"))
-    p_yr <- round(as.numeric(difftime(d2, d1, units = "days")) / 7 / 52.25)
-    if (is.na(p_yr) || p_yr <= 0) p_yr <- 1
+  # Store carbon and GHG flux emissions separately to match abacus.js lc_emission schema
+  all_transitions$emission <- c_emission
+  all_transitions$emission_other <- other_emission
+  all_transitions$.tot_em <- c_emission + other_emission
 
-    has_zid <- "zone_id" %in% names(ot_df) && any(ot_df$zone_id != 0)
-    get_ef <- function(zids, lcids) {
-      if (has_zid) {
-        k_target <- paste(zids, lcids, sep = "_")
-        k_ref <- paste(ot_df$zone_id, ot_df$lc_id, sep = "_")
-        m <- match(k_target, k_ref)
-        ef <- ot_df$efactor[m]
-        na_idx <- which(is.na(ef))
-        if (length(na_idx) > 0) {
-          # Only fall back to global / all-zones entries (zone_id == 0)
-          ot_global <- ot_df[ot_df$zone_id == 0, , drop = FALSE]
-          if (nrow(ot_global) > 0) {
-            m0 <- match(lcids[na_idx], ot_global$lc_id)
-            ef[na_idx] <- ot_global$efactor[m0]
-          }
-        }
-      } else {
-        m <- match(lcids, ot_df$lc_id)
-        ef <- ot_df$efactor[m]
-      }
-      ef[is.na(ef)] <- 0
-      ef * p_yr
-    }
-    ef1 <- get_ef(all_transitions$zone_id, all_transitions$lc1_id)
-    ef2 <- get_ef(all_transitions$zone_id, all_transitions$lc2_id)
-    other_emission <- ((ef1 + ef2) * all_transitions$trans_area) / 2
-  }
-
-  total_emission <- c_emission + other_emission
-  all_transitions$emission <- total_emission
-
-  iter_emission <- stats::aggregate(emission ~ iteration, data = all_transitions, FUN = sum)
+  iter_emission <- stats::aggregate(.tot_em ~ iteration, data = all_transitions, FUN = sum)
+  names(iter_emission)[names(iter_emission) == ".tot_em"] <- "emission"
   iter_emission <- iter_emission[order(iter_emission$iteration), , drop = FALSE]
+  all_transitions$.tot_em <- NULL
 
   list(
     iteration_emission = iter_emission,

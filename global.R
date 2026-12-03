@@ -53,7 +53,6 @@ install_load <- function(package1, ...) {
 install_load(
   "shiny",
   "shinyWidgets",
-  "shinyBS",
   "bslib",
   "bsicons",
   "htmltools",
@@ -65,12 +64,11 @@ install_load(
   ## deliberately not loaded, so no map is ever converted to a SpatRaster.
   "stars",
   "sf",
-  "mapview",
   "excelR",
   "RColorBrewer",
   "jsonlite",
+  "httr",
   "reshape2",
-  "leafem",
   "yaml",
   "paletteer"
 )
@@ -418,6 +416,10 @@ if (!exists("abacostCurve", mode = "function")) {
 # Source abacus projection helpers
 if (file.exists("R/abacus_projection.R")) {
   source("R/abacus_projection.R")
+}
+
+if (file.exists("R/google_drive.R")) {
+  source("R/google_drive.R")
 }
 
 if (file.exists("R/carbon_stock_lookup.R")) {
@@ -940,34 +942,6 @@ uploaded_map_card <- function(map_type, file_name, output_id, card_id = NULL, fu
 }
 
 
-### UI TEXT IN MARKDOWN FORMAT ######################
-main_head <-
-  '<b>REDD-Abacus</b> is a tool for calculating land-based carbon emissions from land cover changes.
-This application provides a simple estimation of future land cover area 
-from the projection of the changes rate. The projection is iterated within a constrained map boundary area.
-The projection rate modification is considered as a "<b>Land Use Planning</b>"
-scenario, in which the future impact on carbon emission can be explored.'
-main_desc <-
-  "* **The minimum required data parameters** are a pair of time series **land cover maps (at 1 ha resolution)**
-  and land-based **carbon stock (in tC ha<sup>-1</sup>)** for each land cover class.
-* A zonation map can be added for your purposes. 
-Notably, the projection of land cover changes will be based on each zonation area constrain. 
-* Additional sources of land-based emissions can also be added.
-
-This REDD-Abacus-2 is an update to the previous standalone application of REDD-Abacus-SP version 1. 
-You may refer to the same documentation for the background and practical application of the tool."
-  
-other_emission_head <-
-  "These are additional land-based emission from any other sources 
-(i.e peat emission, fertilization, etc)"
-other_emission_desc <-
-  '* The unit is tCOe ha<sup>-1</sup> yr<sup>-1</sup>, which means emission in tCO2-equivalent
-  on a land-based sacle (ha<sup>-1</sup>) and yearly time-average (yr<sup>-1</sup>).
-* The emission factor for converted land cover is calculated as the average of 
-emission factor between before-and-after converted land covers.
-* Multiple selections can be applied to zones and land covers to set a similar emission factor.
-* The table rows can be added by right-clicking on the table and selecting the "Insert row..." menu.'
-
 ### TABLE DEFINITION #################################
 table_file_df <- data.frame(
   var = c(
@@ -1017,41 +991,10 @@ scenario_file_df <- data.frame(
   )
 )
 
-
 map_file_df <- data.frame(
   var = c("map1_stars", "map2_stars", "mapz_stars"),
   file = c("map1.tif", "map2.tif", "map_zone.tif"),
   label = c("Time series map #1", "Time series map #2", "Zonation map")
-)
-
-output_table_file_df <- data.frame(
-  var = c(
-    "abacus_baseline.projection.lc_area",
-    "abacus_baseline.emission.lc_emission"
-  ),
-  file = c(
-    "baseline_projection.csv",
-    "baseline_emission_projection.csv"
-  ),
-  label = c(
-    "Baseline land cover change projection",
-    "Baseline emission projection"
-  )
-)
-
-output_scenario_file_df <- data.frame(
-  var = c(
-    "abacus_scenario.projection.lc_area",
-    "abacus_scenario.emission.lc_emission"
-  ),
-  file = c(
-    "scenario_projection",
-    "scenario_emission_projection"
-  ),
-  label = c(
-    "Scenario land cover change projection",
-    "Scenario emission projection"
-  )
 )
 
 output_map_file_df <- data.frame(
@@ -1156,11 +1099,16 @@ reclassify_map <- function(map, fromto_df) {
   if (inherits(map, "stars_proxy")) {
     map <- stars::st_as_stars(map)
   }
-  fromto_df <- fromto_df[order(fromto_df[, 1]), ]
-  from <- fromto_df[[1]]
-  to <- fromto_df[[2]]
-  map2 <- cut(map, c(min(from) - 1, from), labels = to)
-  map_factor_to_numeric(map2)
+  vals <- map[[1]]
+  dims <- dim(vals)
+  from <- suppressWarnings(as.numeric(fromto_df[[1]]))
+  to   <- suppressWarnings(as.numeric(fromto_df[[2]]))
+  to[is.na(to)] <- 0
+  idx <- match(as.numeric(vals), from)
+  out <- ifelse(is.na(vals), NA_real_, ifelse(is.na(idx), 0, to[idx]))
+  dim(out) <- dims
+  map[[1]] <- out
+  map
 }
 
 #' Format CO2-equivalent HTML Unit Tag
@@ -1253,4 +1201,224 @@ create_zip_file <- function(zipfile, source_dir) {
   on.exit(setwd(old_wd), add = TRUE)
   res <- tryCatch(utils::zip(zipfile, files = files_to_zip), error = function(e) 1L)
   file.exists(zipfile) && file.size(zipfile) > 0
+}
+
+#' Format CO2-Equivalent Mass in Tonnes
+#'
+#' Automatically scales tonnes CO2e into t, kt, or Mt with thousand separators.
+#'
+#' @param val_ton Numeric value in tonnes CO2e.
+#' @param null_val Fallback string when `val_ton` is NULL or non-finite.
+#' @return Formatted string with unit (`t`, `kt`, or `Mt`).
+fmt_co2_tons <- function(val_ton, null_val = "0 t") {
+  if (is.null(val_ton) || length(val_ton) == 0L || !is.finite(as.numeric(val_ton)[1])) {
+    return(null_val)
+  }
+  val_ton <- as.numeric(val_ton)[1]
+  abs_val <- abs(val_ton)
+  if (abs_val >= 1e6) {
+    paste0(format(round(val_ton / 1e6, 2), big.mark = ","), " Mt")
+  } else if (abs_val >= 1e3) {
+    paste0(format(round(val_ton / 1e3, 2), big.mark = ","), " kt")
+  } else {
+    paste0(format(round(val_ton, 1), big.mark = ","), " t")
+  }
+}
+
+#' Format Scalar Numeric Value
+#'
+#' @param x Numeric scalar.
+#' @param digits Integer decimal places.
+#' @param na_val Fallback string when missing or non-scalar.
+#' @return Formatted character string.
+fmt_num_str <- function(x, digits = 0, na_val = "N/A") {
+  if (is.null(x) || length(x) != 1L || is.na(x)) return(na_val)
+  format(round(as.numeric(x), digits), big.mark = ",", scientific = FALSE)
+}
+
+#' Split Formatted CO2 Value and Unit
+#'
+#' @param val_ton Numeric value in tonnes CO2e.
+#' @param null_val Fallback string when `val_ton` is NULL or non-finite.
+#' @return List with `value` and `unit`.
+split_co2_unit <- function(val_ton, null_val = "0 t") {
+  txt <- fmt_co2_tons(val_ton, null_val = null_val)
+  m <- regmatches(txt, regexec("^(.*?)\\s+(Mt|kt|t)$", txt))[[1]]
+  if (length(m) == 3L) {
+    list(value = m[2], unit = m[3])
+  } else {
+    list(value = txt, unit = NULL)
+  }
+}
+
+#' Build Framed Detail Box for Summary Cards
+#'
+#' @param ... UI elements inside the box.
+#' @param bg Optional CSS background/border tint color.
+#' @return A Shiny div tag.
+detail_box <- function(..., bg = NULL) {
+  tags$div(
+    class = "d-flex flex-column flex-fill align-items-stretch",
+    style = "min-width: 0;",
+    tags$div(
+      class = "border rounded px-2 py-1 h-100 d-flex flex-column justify-content-center",
+      style = paste0(
+        "min-height: 0;",
+        if (!is.null(bg)) paste0(" background-color: ", bg, "; border-color: ", bg, " !important;")
+      ),
+      ...
+    )
+  )
+}
+
+#' Build Labelled Metric Block for Emission Cards
+#'
+#' @param icon_name FontAwesome icon name.
+#' @param label Metric label text.
+#' @param value Formatted numeric string.
+#' @param unit Optional unit suffix.
+#' @param icon_class CSS class for the icon.
+#' @param value_size CSS font-size for the value.
+#' @return A Shiny div tag.
+emission_info_block <- function(icon_name, label, value, unit = NULL,
+                                icon_class = "info_icon_red",
+                                value_size = "inherit") {
+  if (!nzchar(icon_class) || identical(icon_class, "text-secondary")) {
+    icon_class <- "info_icon_red"
+  }
+  tags$div(
+    class = "d-flex flex-column align-items-start text-start",
+    style = "min-width: 0;",
+    tags$span(
+      class = "text-muted fw-normal",
+      style = "white-space: nowrap; font-size: 0.72rem; line-height: 1.2; margin-bottom: 0.25rem;",
+      icon(icon_name, class = paste("me-1", icon_class)),
+      label
+    ),
+    tags$span(
+      class = "fw-semibold",
+      style = paste0(
+        "display: inline-flex; flex-wrap: wrap; justify-content: flex-start; ",
+        "column-gap: 0.25em; align-items: baseline; min-width: 0; line-height: 1.3; font-size: ",
+        value_size, ";"
+      ),
+      tags$span(style = "white-space: nowrap;", value),
+      if (!is.null(unit)) {
+        tags$span(class = "fw-normal opacity-75", style = "white-space: nowrap; font-size: 0.78em;", unit)
+      }
+    )
+  )
+}
+
+#' Build Emission Summary Card UI
+#'
+#' Shared UI builder for Carbon, GHG Flux, and Combined emission summary panels.
+#'
+#' @param title Banner title (e.g., "Net Carbon Emission").
+#' @param net_val Net emission in tonnes CO2e.
+#' @param gross_val Gross positive emission in tonnes CO2e.
+#' @param seq_val Gross sequestration magnitude in tonnes CO2e.
+#' @param period_str Formatted period string.
+#' @param period_yrs Numeric period length in years.
+#' @param total_ha Numeric total analyzed area in hectares.
+#' @param subtitle_text Optional subtitle below hero figure (defaults to formatted tonnes).
+#' @param middle_ui Optional UI row inserted between hero banner and gross/sequestration cards.
+#' @return A Shiny div tag.
+build_emission_summary_ui <- function(title, net_val, gross_val, seq_val,
+                                      period_str, period_yrs, total_ha,
+                                      subtitle_text = NULL,
+                                      middle_ui = NULL) {
+  if (isTRUE(net_val > 0)) {
+    status_label  <- "Net Source"
+    status_badge  <- "bg-danger"
+    banner_border <- "border-danger"
+    banner_bg     <- "bg-danger-subtle text-danger-emphasis"
+  } else if (isTRUE(net_val < 0)) {
+    status_label  <- "Net Sink"
+    status_badge  <- "bg-success"
+    banner_border <- "border-success"
+    banner_bg     <- "bg-success-subtle text-success-emphasis"
+  } else {
+    status_label  <- "Neutral"
+    status_badge  <- "bg-secondary"
+    banner_border <- "border-secondary"
+    banner_bg     <- "bg-light"
+  }
+
+  annual_net_str <- if (!is.na(period_yrs) && period_yrs > 0) {
+    paste0(fmt_co2_tons(net_val / period_yrs), " CO\u2082e yr\u207b\u00b9")
+  } else "N/A"
+  area_str <- if (!is.na(total_ha) && total_ha > 0) paste0(fmt_num_str(total_ha), " ha") else "N/A"
+  intensity_str <- if (!is.na(total_ha) && total_ha > 0 && !is.na(period_yrs) && period_yrs > 0) {
+    paste0(fmt_num_str(net_val / (total_ha * period_yrs), 2), " t CO\u2082e ha\u207b\u00b9 yr\u207b\u00b9")
+  } else "N/A"
+
+  if (is.null(subtitle_text)) {
+    subtitle_text <- paste0("(", fmt_num_str(net_val), " t CO\u2082e)")
+  }
+
+  tags$div(
+    class = "d-flex flex-column gap-2",
+    style = "font-size: 0.85rem;",
+    tags$div(
+      class = paste("p-3 rounded border", banner_border, banner_bg),
+      tags$div(
+        class = "d-flex justify-content-between align-items-center mb-1",
+        tags$span(class = "fw-bold text-uppercase small", style = "letter-spacing: 0.5px;", title),
+        tags$span(class = paste("badge", status_badge), status_label)
+      ),
+      tags$div(
+        class = "d-flex align-items-baseline gap-2",
+        tags$span(style = "font-size: 1.5rem; font-weight: 700;", fmt_co2_tons(net_val)),
+        tags$span(class = "fw-semibold", "CO\u2082e")
+      ),
+      tags$div(class = "small text-muted", subtitle_text)
+    ),
+    middle_ui,
+    fluidRow(
+      column(
+        6,
+        tags$div(
+          class = "p-2 rounded border bg-light text-start",
+          tags$div(class = "small text-muted mb-1", icon("fire", class = "text-danger me-1"), "Gross Emission"),
+          tags$div(class = "fw-bold text-danger", style = "font-size: 1.05rem;", fmt_co2_tons(gross_val)),
+          tags$div(class = "text-muted", style = "font-size: 0.72rem;", paste0(fmt_num_str(gross_val), " t"))
+        )
+      ),
+      column(
+        6,
+        tags$div(
+          class = "p-2 rounded border bg-light text-start",
+          tags$div(class = "small text-muted mb-1", icon("seedling", class = "text-success me-1"), "Sequestration"),
+          tags$div(class = "fw-bold text-success", style = "font-size: 1.05rem;", fmt_co2_tons(seq_val)),
+          tags$div(class = "text-muted", style = "font-size: 0.72rem;", paste0(fmt_num_str(seq_val), " t"))
+        )
+      )
+    ),
+    tags$div(
+      class = "border rounded p-2 bg-light",
+      tags$table(
+        class = "table table-sm table-borderless mb-0",
+        style = "font-size: 0.8rem;",
+        tags$tbody(
+          tags$tr(
+            tags$td(class = "text-muted py-1", icon("calendar", class = "me-1 text-secondary"), "Period:"),
+            tags$td(class = "text-end fw-semibold py-1", period_str)
+          ),
+          tags$tr(
+            tags$td(class = "text-muted py-1", icon("gauge-high", class = "me-1 text-secondary"), "Annual Net:"),
+            tags$td(class = "text-end fw-semibold py-1", annual_net_str)
+          ),
+          tags$tr(
+            tags$td(class = "text-muted py-1", icon("ruler-combined", class = "me-1 text-secondary"), "Total Area:"),
+            tags$td(class = "text-end fw-semibold py-1", area_str)
+          ),
+          tags$tr(
+            tags$td(class = "text-muted py-1", icon("chart-line", class = "me-1 text-secondary"), "Mean Intensity:"),
+            tags$td(class = "text-end fw-semibold py-1", intensity_str)
+          )
+        )
+      )
+    )
+  )
 }

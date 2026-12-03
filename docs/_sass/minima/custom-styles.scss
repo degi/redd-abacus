@@ -1,2 +1,21 @@
 // Placeholder to allow defining custom styles that override everything else.
 // (Use `_sass/minima/custom-variables.scss` to override variable defaults)
+
+.scenario-guide-figure {
+  text-align: center;
+  margin: 1rem auto;
+}
+
+.scenario-guide-figure img {
+  display: block;
+  width: min(100%, 400px);
+  max-width: 100%;
+  height: auto;
+  margin: 0 auto;
+}
+
+@media (max-width: 600px) {
+  .scenario-guide-figure img {
+    width: 100%;
+  }
+}

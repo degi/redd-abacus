@@ -40,10 +40,12 @@ Asmara, D. H. *REDD Abacus 2: A Tool for Modeling Land Use Opportunity Costs and
 
 These are sources for optional zonation and example land-cover data; check the dataset documentation and licensing before reuse. Their inclusion does not mean every project input or default value in REDD-Abacus comes from these datasets.
 
-## Data-reference documents
+## Methodological & data-reference documents
 
-The following project documents provide detailed published values, assumptions, and source lists:
+The following project documents provide step-by-step scenario guidance, published parameter values, assumptions, and source lists:
 
+- [Modifying Projection Items & Land-Cover Transitions]({{ '/ref/modifying-projection-items/' | relative_url }})
+- [Basic Methods for Estimating Opportunity Cost]({{ '/ref/opportunity-cost-basic-methods/' | relative_url }})
 - [Carbon Stock Reference]({{ '/ref/carbon-stock-reference/' | relative_url }})
 - [Land Use NPV References]({{ '/ref/land-use-npv-references/' | relative_url }})
 - [Peat GHG Flux Factors]({{ '/ref/peat-ghg-flux-factors/' | relative_url }})

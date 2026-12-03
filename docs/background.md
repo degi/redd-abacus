@@ -70,7 +70,7 @@ The projection module iterates land-cover areas with a transition-probability ma
 L(t + 1) = L(t) × P
 ```
 
-`L(t)` is a row vector of areas by land-cover class, and `P` is the transition matrix. Reference or business-as-usual trajectories extend the transition assumptions used for the baseline. Intervention scenarios change transition probabilities and may apply zonation or carbon-stock settings; scenario rows are normalized where needed.
+`L(t)` is a row vector of areas by land-cover class, and `P` is the transition matrix. Reference or business-as-usual trajectories extend the transition assumptions used for the baseline. Intervention scenarios change transition probabilities and may apply zonation or carbon-stock settings; scenario rows are normalized where needed. See [Modifying Projection Items & Land-Cover Transitions]({{ '/ref/modifying-projection-items/' | relative_url }}) for step-by-step details and a worked matrix propagation example.
 
 Projected cumulative emissions sum emissions over projection periods. The documented scenario comparison is:
 
@@ -91,14 +91,19 @@ NPV = sum from t = 0 to n of (B_t - C_t) / (1 + r)^t
 
 `B_t` and `C_t` are benefits and costs in year `t`; `r` is the real discount rate. The module reports land-use NPV per hectare. Record currency, price year, discount rate, time horizon, and accounting stance (for example, private or social) so that compared values use compatible assumptions.
 
-For a transition from *i* to *j*, the documented opportunity cost per tonne is:
+For a transition from *i* to *j* (`i ≠ j`), the documented opportunity cost per tonne is:
 
 ```text
+emission intensity(i,j) = (C_i - C_j) × 44/12 + ((F_i + F_j) / 2) × T
 abatement cost ($/t CO2e) =
   (NPV_j - NPV_i + conversion value) / emission intensity(i,j)
 ```
 
-The emission intensity used in this comparison may include biomass stock change and recurring fluxes over the transition period. Conversion values are one-time per-hectare amounts: positive values are net revenues and negative values are costs. The abatement-cost curve relates transition emission reductions to these per-tonne costs; interpret the sign and direction in the context of the selected transition and accounting perspective.
+The emission intensity used in this comparison combines biomass stock change and selected recurring non-biomass GHG fluxes (`F_i`, `F_j` averaged over the interval duration `T`, matched by zone where zonation applies and summed across active flux sources). Conversion values are one-time per-hectare amounts: positive values are net revenues and negative values are costs. The abatement-cost curve relates transition emission reductions to these per-tonne costs; interpret the sign and direction in the context of the selected transition and accounting perspective.
+
+Because the curve evaluates only changing land-cover transitions (`i ≠ j`), **persistent (unchanged) areas (`i = j`, where `ΔNPV = 0`) are excluded from the curve bars**. If recurring fluxes occur on persistent land covers (for example, continuous oxidation on unchanged peatlands), cumulative emissions plotted on the abatement-cost curve will not include those persistent emissions and may be lower than total landscape emissions.
+
+For the complete conceptual derivation, four-step matrix workflow, worked examples, REDD+ rents/costs interpretation, accounting stances, and methodological limitations, see [The Basic Methods for Estimating Opportunity Cost]({{ '/ref/opportunity-cost-basic-methods/' | relative_url }}).
 
 Default NPV and carbon-stock lookups summarize published estimates as broad proxies. They do not harmonize currencies, price years, discount rates, time horizons, accounting bases, or local conditions. Review source notes and use locally appropriate data where available. See the [carbon-stock reference]({{ '/ref/carbon-stock-reference/' | relative_url }}), [land-use NPV references]({{ '/ref/land-use-npv-references/' | relative_url }}), [peat flux factors]({{ '/ref/peat-ghg-flux-factors/' | relative_url }}), and [mineral-soil flux factors]({{ '/ref/mineral-soil-ghg-flux-factors/' | relative_url }}).
 

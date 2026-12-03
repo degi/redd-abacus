@@ -3,10 +3,13 @@
 [![R Version](https://img.shields.io/badge/R-%E2%89%A5_4.3.0-blue.svg)](https://www.r-project.org/)
 [![Shiny](https://img.shields.io/badge/Shiny-1.8+-orange.svg)](https://shiny.posit.co/)
 [![bslib](https://img.shields.io/badge/Bootstrap-5.3_(bslib)-purple.svg)](https://rstudio.github.io/bslib/)
+[![Documentation](https://img.shields.io/badge/Docs-GitHub_Pages-2ea44f.svg)](https://degi.github.io/redd-abacus/)
 
 **REDD-Abacus 2** is an interactive R Shiny application for analyzing land use and land cover change (LULCC), estimating associated greenhouse gas (GHG) emissions, comparing reference and intervention scenarios (including FREL/BAU baselines), and evaluating economic trade-offs such as opportunity costs and abatement cost curves.
 
 Originally developed as **REDD-Abacus SP** by the **World Agroforestry Centre (ICRAF)**, this updated version brings the full suite of REDD Abacus tools into a modern, reactive R Shiny interface powered by Bootstrap 5, high-performance spatial raster/vector processing (`stars` and `sf`), interactive visualizations (`plotly` and `leaflet`), and dedicated analytical widgets (`abacuslib`).
+
+> **User Manual & Documentation:** Read the online documentation, methods guide, and data appendix at **[https://degi.github.io/redd-abacus/](https://degi.github.io/redd-abacus/)**.
 
 ---
 
@@ -193,9 +196,9 @@ Cloning the repository is recommended when working with large local spatial data
    ```r
    # Install CRAN dependencies
    install.packages(c(
-     "shiny", "shinyWidgets", "shinyBS", "bslib", "bsicons", "htmltools",
-     "reactable", "plotly", "leaflet", "stars", "sf", "mapview",
-     "excelR", "RColorBrewer", "jsonlite", "reshape2", "leafem",
+     "shiny", "shinyWidgets", "bslib", "bsicons", "htmltools",
+     "reactable", "plotly", "leaflet", "stars", "sf",
+     "excelR", "RColorBrewer", "jsonlite", "httr", "reshape2",
      "yaml", "paletteer", "pak"
    ))
 
@@ -235,13 +238,13 @@ The application relies on the following R packages:
 
 | Package | Purpose | Source |
 | :--- | :--- | :--- |
-| `shiny`, `shinyWidgets`, `shinyBS` | Reactive web UI and advanced controls | CRAN |
+| `shiny`, `shinyWidgets` | Reactive web UI and advanced controls | CRAN |
 | `bslib`, `bsicons`, `htmltools` | Modern Bootstrap 5 UI theming and dashboard layouts | CRAN |
-| `stars`, `sf`, `mapview`, `leafem` | Spatial raster and vector processing, warping, and mapping | CRAN |
+| `stars`, `sf` | Spatial raster and vector processing, warping, and mapping | CRAN |
 | `leaflet` | Interactive map visualization | CRAN |
 | `plotly` | Interactive projection and emission trend charts | CRAN |
 | `reactable`, `excelR` | Interactive, editable data tables and spreadsheets | CRAN |
-| `jsonlite`, `yaml`, `reshape2` | Data serialization, configuration, and matrix reshaping | CRAN |
+| `jsonlite`, `httr`, `yaml`, `reshape2` | Data serialization, API requests, configuration, and matrix reshaping | CRAN |
 | `RColorBrewer`, `paletteer` | Palette and color scale management for maps and plots | CRAN |
 | `abacuslib` | Specialized scenario editor and abatement cost curve widgets | [degi/abacuslib](https://github.com/degi/abacuslib) |
 
@@ -267,7 +270,7 @@ redd-abacus/
 │   ├── carbon_stock_lookup.R
 │   └── npv_lookup.R
 ├── www/                    # App CSS, JavaScript, and images
-├── docs/
+├── docs/                  # GitHub Pages site (https://degi.github.io/redd-abacus/)
 │   ├── _config.yml          # GitHub Pages configuration
 │   ├── _includes/
 │   ├── _layouts/

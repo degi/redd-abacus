@@ -255,6 +255,8 @@ To create a scenario, select **Add First Scenario** (or **Add** when scenarios a
 
 Select a scenario to view it. Use the **Scenario Editor** to review and modify transition assumptions by period and zone; use **Edit** to change the scenario details. The **Edited Items** tab lists changes and provides a reset control and CSV download. The application normalizes modified transition probabilities where required. Keep a record of the source and rationale for any manual adjustment; the software cannot determine whether a policy assumption is realistic.
 
+For step-by-step instructions on locks, proportional redistribution, and a worked land-cover matrix example showing how ratio edits affect downstream matrices and projected class areas, see [Modifying Projection Items & Land-Cover Transitions]({{ '/ref/modifying-projection-items/' | relative_url }}).
+
 ![Scenario editor showing converted land-cover areas](./images/edit-projection-transition.png)
 {: width="800" }
 
@@ -306,9 +308,15 @@ The general default lookup uses medians of documented observations grouped by la
 
 The curve ranks land-use transitions by estimated opportunity/abatement cost and summarizes the associated emissions reduction. Results depend on land-cover transitions, carbon stocks, flux factors, NPV values, and any conversion values supplied. Use the controls to select historical or projected results, period, zone, scenario, and applicable flux sources.
 
+When one or more GHG flux sources are enabled (in either **Historical** or **Projected** mode), each transition bar incorporates both the biomass carbon-stock change and the time-averaged recurring flux over the interval duration `T` (`((F_i + F_j) / 2) × T`, matched by zone when zonation is active and summed across active sources). Both the bar width (total transition emission) and the abatement cost denominator reflect this combined intensity, and hovering over or annotating a bar displays the contributing flux source(s) alongside the Carbon stock vs. flux emission breakdown.
+
+> **Note — Persistent emissions are not included on the curve:** The Abatement Cost Curve plots only **land-cover change transitions** (`i ≠ j`), because opportunity cost (`ΔNPV`) measures economic trade-offs from land conversion. **Persistent (unchanged) land covers** (`i = j`) undergo no conversion (`ΔNPV = 0`) and are excluded from the curve bars. Therefore, if recurring GHG fluxes occur on unchanged land (such as continuous peat oxidation on persistent drained peatland), **the cumulative emissions shown on the curve may be lower than total landscape emissions**. When persistent flux exists, the Abatement Cost Summary box reports **Persistent (unchanged)** and **Total &lt;flux&gt;** separately alongside the transition-based curve breakdown.
+
 The conversion-cost matrix represents a one-time net revenue or cost per hectare for changing from one land use to another: positive values are revenues and negative values are costs. Enter values only when supported by the relevant analysis.
 
 The **Initial Threshold ($/tCO2)** in the curve configuration defaults to **5**. It is a curve display/configuration setting; it does not validate the underlying NPV or emissions assumptions.
+
+For a detailed explanation of opportunity cost concepts, four-step matrix construction, worked examples, REDD+ rents vs. costs, accounting stances, and methodological caveats, see [The Basic Methods for Estimating Opportunity Cost]({{ '/ref/opportunity-cost-basic-methods/' | relative_url }}).
 
 ![Abatement cost curve with emission and cost threshold summaries](./images/abatement-cost-curve.png)
 {: width="900" }
@@ -326,10 +334,37 @@ Use **Options** in the navigation bar to manage a complete project:
 
 Download an archive before closing or refreshing a session if you need to preserve your work. The archive contains `project.rds` for restoring the full project state, alongside readable CSV/configuration files. Do not edit `project.rds` manually.
 
+Google Drive integration is currently disabled by default and is intended for a hosted deployment. When it is enabled and configured, the same dialog offers:
+
+- **Open from Drive** to select and restore a REDD-Abacus ZIP archive.
+- **Save to Drive** to select a Drive folder for a new archive, or select an existing archive to replace it.
+
+Drive access uses Google's sign-in and file picker. The app requests access to files that you explicitly select; it does not save Google credentials in the project archive.
+
 ![Project archive options](./images/project-archive-options.png)
 {: width="750" }
 
 *Upload an existing project archive or download the current project data and parameters.*
+
+### Google Drive setup
+
+Direct Drive access is optional and requires a Google Cloud project. Local ZIP upload and download continue to work independently. To enable Drive on a hosted deployment, set `REDD_ABACUS_GOOGLE_DRIVE_ENABLED=true` along with the Google configuration below. The Drive controls are hidden and Google scripts are not loaded unless this flag is enabled.
+
+1. In Google Cloud Console, enable the **Google Drive API** and **Google Picker API**, and configure the OAuth consent screen.
+2. Create an OAuth 2.0 **Web application** client. Add the exact origins used to open the app to its authorized JavaScript origins (for example `http://127.0.0.1:3838` for the local launcher, `http://localhost:3838` if you use that hostname, and the HTTPS origin of the hosted app).
+3. Create an API key for the Picker API and restrict it to the app's allowed origins and the Google Picker API. Note the Google Cloud project number for the Picker app ID.
+4. Set these environment variables for the R process that runs the app:
+
+   ```text
+   REDD_ABACUS_GOOGLE_CLIENT_ID=your-oauth-web-client-id
+   REDD_ABACUS_GOOGLE_API_KEY=your-restricted-picker-api-key
+   REDD_ABACUS_GOOGLE_APP_ID=your-google-cloud-project-number
+   REDD_ABACUS_GOOGLE_DRIVE_ENABLED=true
+   ```
+
+   Set these in the hosting service's environment-variable configuration; do not commit credentials or secrets to the repository. Restart the R process after changing the variables. Do not enable this on a local deployment unless you specifically intend to test the hosted OAuth flow.
+
+The OAuth client ID, Picker API key, and project number are browser-visible configuration values; protect the API key with origin and API restrictions. OAuth access tokens are short-lived and used only to complete the selected Drive operation.
 
 ### Common table formats
 
@@ -354,9 +389,10 @@ Use the download controls provided with a table, chart, or map to save its avail
 - **Prefer local parameters.** Carbon-stock and NPV defaults are estimates based on published/global evidence. They are starting points, not substitutes for local measurements or published values.
 - **Keep accounting boundaries consistent.** The biomass change calculation uses carbon stocks; do not add a soil or peat pool twice. Annual flux factors represent a separate component and need a suitable time interval.
 - **Check units and sign conventions.** Biomass-change emissions are positive when carbon stock decreases and negative when it increases. Flux factors and NPV values must use compatible area, time, and currency bases.
+- **Distinguish transition-based curve totals from landscape totals.** The Abatement Cost Curve evaluates only land-cover change transitions (`i ≠ j`) and excludes recurring GHG fluxes from persistent, unchanged land (`i = j`). Check the Abatement Cost Summary panel for persistent and combined flux totals whenever persistent flux emissions exist.
 - **Treat projections as scenarios.** Projected land-cover and emission paths depend on the historical transitions and assumptions supplied. They are not forecasts or guarantees.
 - **Document assumptions.** Record sources, conversion values, scenario changes, chosen periods, and filters used to create each reported result.
-- **Review reference sources.** Use the published [carbon-stock reference]({{ '/ref/carbon-stock-reference/' | relative_url }}), [NPV references]({{ '/ref/land-use-npv-references/' | relative_url }}), and in-app Documentation sub-tabs to inspect methods and citations.
+- **Review reference sources.** Use the published [carbon-stock reference]({{ '/ref/carbon-stock-reference/' | relative_url }}), [NPV references]({{ '/ref/land-use-npv-references/' | relative_url }}), [projection modification guide]({{ '/ref/modifying-projection-items/' | relative_url }}), [opportunity-cost methods guide]({{ '/ref/opportunity-cost-basic-methods/' | relative_url }}), and in-app Documentation sub-tabs to inspect methods and citations.
 
 ## Troubleshooting
 
@@ -375,5 +411,7 @@ For installation and dependency issues, consult the [project README](https://git
 
 - [About REDD-Abacus 2]({{ '/about/' | relative_url }})
 - [Methods and calculations]({{ '/background/' | relative_url }})
+- [Modifying projection items & land-cover transitions]({{ '/ref/modifying-projection-items/' | relative_url }})
+- [Basic methods for estimating opportunity cost]({{ '/ref/opportunity-cost-basic-methods/' | relative_url }})
 - [Data formats and glossary]({{ '/appendix/' | relative_url }})
 - [References and citation]({{ '/references/' | relative_url }})

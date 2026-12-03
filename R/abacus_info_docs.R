@@ -7,9 +7,35 @@
 ### ==========================================================================
 
 customIncludeMarkdown <- function(path, table_class = "table table-striped table-bordered table-hover") {
-  html_out <- as.character(includeMarkdown(path))
+  md_lines <- readLines(path, encoding = "UTF-8", warn = FALSE)
+  has_jekyll_img <- any(grepl("\\{\\{\\s*['\"]/images/[^'\"]+['\"]\\s*\\|\\s*relative_url\\s*\\}\\}", md_lines))
+  has_rel_img <- any(grepl("(?:\\.\\.?/)+images/", md_lines, perl = TRUE))
+
+  render_path <- path
+  if (has_jekyll_img || has_rel_img) {
+    tmp_md <- tempfile(fileext = ".md")
+    on.exit(unlink(tmp_md), add = TRUE)
+    img_root <- if (dir.exists("www/images")) "images" else "docs/images"
+    md_lines <- gsub(
+      "\\{\\{\\s*['\"]/images/([^'\"]+)['\"]\\s*\\|\\s*relative_url\\s*\\}\\}",
+      paste0(img_root, "/\\1"),
+      md_lines,
+      perl = TRUE
+    )
+    md_lines <- gsub(
+      "(?:\\.\\.?/)+images/([^)\\s\"']+)",
+      paste0(img_root, "/\\1"),
+      md_lines,
+      perl = TRUE
+    )
+    writeLines(md_lines, tmp_md, useBytes = TRUE)
+    render_path <- tmp_md
+  }
+
+  html_out <- as.character(includeMarkdown(render_path))
   # Inject Bootstrap classes into all <table> tags
   html_out <- gsub("<table>", sprintf('<table class="%s">', table_class), html_out, fixed = TRUE)
+  html_out <- gsub("<img ", '<img class="img-fluid rounded border my-2" ', html_out, fixed = TRUE)
   HTML(html_out)
 }
 
@@ -362,6 +388,11 @@ carbon_stock_lookup_overview <- function() {
       class = "fw-bold text-dark mt-4 mb-2 d-flex align-items-center gap-2",
       icon("table", class = "text-secondary"),
       "General Carbon-Stock Lookup (AGB + BGB)"
+    ),
+    tags$div(
+      class = "alert alert-warning small py-2 mb-2",
+      tags$strong("Disclaimer: "),
+      "These defaults are estimates based on global values, not locally measured stocks. Carbon stocks are sensitive to local conditions; prioritize reliable local measurements or locally applicable references whenever available. Review the original published values and methods before use."
     ),
     tags$p(
       class = "small text-muted mb-2",
@@ -845,6 +876,23 @@ write_documentation_download <- function(content, title, file, format = c("md", 
     "//*[contains(concat(' ', normalize-space(@class), ' '), ' doc-download-controls ')]"
   )
   xml2::xml_remove(controls)
+
+  img_nodes <- xml2::xml_find_all(html_doc, "//img[@src]")
+  for (img_node in img_nodes) {
+    src_val <- xml2::xml_attr(img_node, "src")
+    if (!is.na(src_val) && grepl("^images/", src_val)) {
+      src_file <- file.path("www", src_val)
+      if (!file.exists(src_file)) {
+        src_file <- file.path("docs", src_val)
+      }
+      if (file.exists(src_file)) {
+        dest_file <- file.path(export_dir, src_val)
+        dir.create(dirname(dest_file), recursive = TRUE, showWarnings = FALSE)
+        file.copy(src_file, dest_file, overwrite = TRUE)
+      }
+    }
+  }
+
   xml2::write_html(html_doc, file = html_path)
 
   if (identical(format, "md")) {
@@ -983,8 +1031,22 @@ projection_info_content <- tags$div(
   ))
 )
 
-projection_info_ui <- doc_page_card(projection_info_content, key = "projection")
-projection_info_export_ui <- projection_info_content
+projection_info_ui <- doc_page_card(
+  projection_info_content,
+  key = "projection",
+  additional_tabs = list(
+    nav_panel(
+      "Modifying Scenarios Guide",
+      customIncludeMarkdown("docs/ref/Projection_Scenario_Modification.md")
+    )
+  )
+)
+
+projection_info_export_ui <- tagList(
+  projection_info_content,
+  tags$div(class = "doc-page-break"),
+  customIncludeMarkdown("docs/ref/Projection_Scenario_Modification.md")
+)
 
 
 ### ==========================================================================
@@ -1033,6 +1095,11 @@ npv_lookup_overview <- function() {
       class = "fw-bold text-dark mt-4 mb-2 d-flex align-items-center gap-2",
       icon("table", class = "text-secondary"),
       "General NPV Lookup (US$ ha⁻¹)"
+    ),
+    tags$div(
+      class = "alert alert-warning small py-2 mb-2",
+      tags$strong("Disclaimer: "),
+      "These defaults are broad global proxies, not locally calibrated NPV estimates. NPV depends strongly on local yields, prices, costs, discount rates, time horizons, and accounting basis; prioritize local data and locally applicable studies. Review the original published values and assumptions before use."
     ),
     tags$p(
       class = "small text-muted mb-2",
@@ -1109,15 +1176,39 @@ economic_info_content <- tags$div(
   doc_subtab_card(
     title = "Abatement Cost Curve (Opportunity Cost Curve)",
     icon_name = "chart-column",
-    description = "Plots cumulative emission reductions on the horizontal axis against the opportunity cost per ton of CO₂e on the vertical axis.",
+    description = "Plots cumulative emission reductions on the horizontal axis against the opportunity cost per ton of CO₂e on the vertical axis, covering both biomass carbon stock changes and optional recurring GHG fluxes across land-cover transitions.",
     details_list = list(
-      tagList(tags$strong("Bar Width: "), "Represents the total emissions generated by that specific land transition (t CO₂e or Mt CO₂e). Wider bars represent transitions responsible for larger emissions volumes."),
-      tagList(tags$strong("Bar Height: "), "Represents the opportunity cost per unit of emission avoided ($/t CO₂e): the ratio between the economic gain (ΔNPV) and the carbon emissions produced."),
+      tagList(tags$strong("Bar Width: "), "Represents the total transition emissions generated by that specific land-cover change (t CO₂e or Mt CO₂e), combining biomass carbon stock change and any selected GHG flux sources (e.g., peat drainage/oxidation). Wider bars represent transitions responsible for larger emission volumes."),
+      tagList(tags$strong("Bar Height: "), "Represents the opportunity cost per unit of emission avoided ($/t CO₂e): the ratio between the net economic gain (ΔNPV) and the combined emission intensity (biomass carbon stock change plus active GHG flux) of the transition."),
+      tagList(tags$strong("GHG Flux Incorporation: "), "When one or more GHG flux sources are selected (in Historical or Projected mode), each transition bar incorporates a time-averaged annual flux rate F_avg = (F_i + F_j) / 2 multiplied by the period duration T (years), using zone-matched factors where zonation applies and summing across active sources. Hover tooltips and bar annotations display the contributing flux source(s) and split total emission into Carbon stock vs. flux source components."),
       tagList(tags$strong("Sorting Order: "), "Bars are sorted from lowest cost (left) to highest cost (right). Transitions on the far left represent the cheapest opportunities to reduce emissions."),
       tagList(tags$strong("Negative Opportunity Costs ('Win-Win'): "), "Transitions below the zero line (negative cost) represent economically inefficient practices where emissions can be avoided with net positive economic gains."),
       tagList(tags$strong("Carbon Price Threshold ($/t CO₂e): "), "A user-defined carbon price (e.g. $5 or $10/t CO₂e) creates a horizontal cutoff threshold. Any transition below the threshold is economically viable to avoid via carbon incentive payments; transitions above the threshold represent land uses too lucrative to compensate with carbon finance alone.")
     ),
     badge = "$ / t CO₂e Abatement Ranking"
+  ),
+
+  tags$div(
+    class = "alert alert-warning border shadow-sm mb-4 p-3",
+    style = "border-left: 4px solid #b45309 !important; font-size: 0.88rem;",
+    tags$div(
+      class = "fw-semibold mb-1 d-flex align-items-center gap-2",
+      icon("triangle-exclamation", class = "text-warning"),
+      "Note: Persistent Emissions Are Not Included on the Curve"
+    ),
+    tags$p(
+      class = "mb-1",
+      "The Abatement Cost Curve only plots ", tags$strong("land-cover change transitions (i ≠ j)"),
+      ", because opportunity cost (ΔNPV) measures economic trade-offs from converting one land use to another. ",
+      tags$strong("Persistent (unchanged) areas (i = j)"), " involve no conversion (zero biomass carbon stock change and ΔNPV = 0) and are therefore excluded from the curve bars."
+    ),
+    tags$p(
+      class = "mb-0",
+      "As a result, when continuous GHG fluxes exist on unchanged land (such as ongoing oxidation in persistent drained peatlands), ",
+      tags$strong("the cumulative emissions displayed on the Abatement Cost Curve may be lower than total landscape emissions"),
+      " reported in the Emission or Projection modules. When persistent fluxes are present, the Abatement Cost Summary info box reports ",
+      tags$em("Persistent (unchanged)"), " and ", tags$em("Total <flux>"), " separately alongside the transition-based curve breakdown."
+    )
   ),
   
   tags$h5(class = "fw-bold text-dark mt-4 mb-3 d-flex align-items-center gap-2", icon("calculator", class = "text-secondary"), "Mathematical Formulation"),
@@ -1152,7 +1243,11 @@ economic_info_content <- tags$div(
         tags$span("[(C", tags$sub("i"), " - C", tags$sub("j"), ") × 44/12 + ", tags$span(style = "border-bottom: 1px solid #777; padding-bottom: 1px;", "(F", tags$sub("i"), " + F", tags$sub("j"), ")"), " / 2 × T]")
       )
     ),
-    explanation = "Calculates the compensation required per ton of CO₂e to make land users indifferent between converting forest land or preserving it under REDD+. Emission intensity accounts for both biomass carbon stock changes and recurring non-biomass GHG flux emissions (e.g. peat drainage, soil oxidation), with the flux factor over the transition period computed as the average between the initial and final land cover classes.",
+    explanation = paste(
+      "Calculates the compensation required per ton of CO₂e to make land users indifferent between converting forest land or preserving it under REDD+.",
+      "Emission intensity combines biomass carbon stock changes and selected recurring non-biomass GHG fluxes (e.g. peat drainage, soil oxidation), with the cumulative transition flux computed as the average of the initial and final land-cover factors multiplied by period duration T (summed across selected sources and matched by zone when zonation is active).",
+      "Note: This formulation applies strictly to land-cover transitions (i ≠ j); persistent land covers (i = j) are omitted from the curve even if they emit recurring GHG fluxes, so curve totals exclude persistent emissions."
+    ),
     var_table = data.frame(
       Var = c("ΔNPV_i,j", "I_i,j", "C_i, C_j", "F_i, F_j", "T", "NPV_conversion", "Threshold Price (P*)"),
       Desc = c(
@@ -1182,6 +1277,10 @@ economic_info_ui <- doc_page_card(
   key = "economic",
   additional_tabs = list(
     nav_panel(
+      "Basic Opportunity Cost Methods",
+      customIncludeMarkdown("docs/ref/Opportunity_Cost_Basic_Methods.md")
+    ),
+    nav_panel(
       "Land Use NPV References",
       customIncludeMarkdown("docs/ref/Land_Use_NPV_References.md")
     )
@@ -1190,6 +1289,8 @@ economic_info_ui <- doc_page_card(
 
 economic_info_export_ui <- tagList(
   economic_info_content,
+  tags$div(class = "doc-page-break"),
+  customIncludeMarkdown("docs/ref/Opportunity_Cost_Basic_Methods.md"),
   tags$div(class = "doc-page-break"),
   customIncludeMarkdown("docs/ref/Land_Use_NPV_References.md")
 )

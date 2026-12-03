@@ -1,21 +1,3 @@
-
-
-
-if (file.exists("R/abacus_info_docs.R")) source("R/abacus_info_docs.R")
-
-#' Generate Group of Data Download Links
-#' 
-#' Builds a list of shiny downloadLink elements from a metadata data frame.
-#' 
-#' @param df Data frame containing `var` and `label` columns.
-#' @param title Header title for the download section.
-#' @return HTML paragraph tag containing download links.
-generate_download_link <- function(df, title) {
-  p(p(tags$b(title)), apply(df, 1, function(x) {
-    downloadLink(paste0(x[["var"]], "_id"), (x[["label"]]))
-  }))
-}
-
 #' Empty State Card Prompt
 #' 
 #' Rendered when no land cover maps have been uploaded yet across analysis tabs,
@@ -62,34 +44,6 @@ please_input <- tags$div(
     )
   )
 )
-
-#' Generate Generic Map Output Card
-#' 
-#' Constructs a standardized full-screen card for plotting spatial rasters with download toolbar.
-#' 
-#' @param id Identifier prefix for plot output and download handlers.
-#' @param title Display title in card header.
-#' @return A bslib card tag object.
-out_map_card <- function(id, title) {
-  card_id <- paste0(id, "_card")
-  map_out <- plotOutput(paste0(id, "_out"), width = "100%", height = "240px")
-  
-  card(
-    card_header(
-      class = "bg_theme d-flex justify-content-between align-items-center",
-      div(class = "d-flex align-items-center gap-2",
-        icon("map"), " ", title, co2_unit("(t"), per_ha_unit("", ")")
-      ),
-      toolbar(
-        card_download_button(paste0(id, "_stars_id"), title = paste0("Download ", title, " map (.tif)")),
-        align = "right"
-      )
-    ),
-    id = card_id,
-    full_screen = TRUE,
-    card_body(padding = 0, map_out)
-  )
-}
 
 #' Generate GHG Emission Intensity Map Card
 #' 
@@ -443,7 +397,7 @@ other_emission_input <- layout_columns(
   # COLUMN 1: GHG emission factor table
   card(
     id = "other_emission_card",
-    full_screen = T,
+    full_screen = TRUE,
     card_header(
       class = "d-flex justify-content-between align-items-center",
       div(
@@ -929,6 +883,37 @@ npv_input_card <- card(
   )
 )
 
+npv_map_card <- card(
+  id = "npv_map_card",
+  full_screen = TRUE,
+  card_header(
+    class = "bg_theme d-flex align-items-center gap-2",
+    icon("map"),
+    "NPV map ($ ha\u207b\u00b9)"
+  ),
+  card_body(
+    padding = 10,
+    uiOutput("npv_map_year_ui"),
+    plotOutput("npv_map_out", width = "100%", height = "320px")
+  )
+)
+
+npv_summary_card <- card(
+  id = "npv_summary_card",
+  full_screen = TRUE,
+  card_header(
+    class = "bg_theme d-flex align-items-center gap-2",
+    icon("chart-column"),
+    "Total NPV by map year"
+  ),
+  card_body(
+    padding = 10,
+    plotlyOutput("npv_total_by_year", height = "280px"),
+    tags$hr(class = "my-2"),
+    uiOutput("npv_summary_ui")
+  )
+)
+
 #### LAND CONVERSION COST-BENEFIT MATRIX UI ####
 conversion_matrix_card <- card(
   id = "conversion_cost_card",
@@ -971,10 +956,14 @@ conversion_matrix_card <- card(
   )
 )
 
-npv_tab_ui <- layout_columns(
-  col_widths = c(4, 8),
-  npv_input_card,
-  conversion_matrix_card
+npv_tab_ui <- tagList(
+  layout_columns(
+    col_widths = c(4, 4, 4),
+    npv_input_card,
+    npv_map_card,
+    npv_summary_card
+  ),
+  div(class = "mt-3", conversion_matrix_card)
 )
 
 #### ECONOMIC TRADE-OFF UI ####
@@ -1417,38 +1406,37 @@ ui <- page_navbar(
     header =
       tags$head(
         tags$link(rel = "shortcut icon", href = "favicon.ico"),
-        tags$script(
-          HTML(
-            "Shiny.addCustomMessageHandler('scrollToCarbonStockLookup', function(id) {
-              var attempts = 0;
-              var timer = window.setInterval(function() {
-                var target = document.getElementById(id);
-                attempts += 1;
-                if (target && target.getClientRects().length) {
-                  target.scrollIntoView({ behavior: 'smooth', block: 'start' });
-                  window.clearInterval(timer);
-                } else if (attempts >= 20) {
-                  window.clearInterval(timer);
-                }
-              }, 100);
-            });"
+        if (google_drive_enabled()) {
+          tagList(
+            tags$script(src = "https://accounts.google.com/gsi/client", async = NA, defer = NA),
+            tags$script(src = "https://apis.google.com/js/api.js", async = NA, defer = NA),
+            tags$script(
+              src = paste0(
+                "google-drive.js?v=",
+                as.integer(file.info(file.path("www", "google-drive.js"))$mtime)
+              )
+            )
           )
-        ),
+        },
         tags$script(
           HTML(
-            "Shiny.addCustomMessageHandler('scrollToNpvLookup', function(id) {
-              var attempts = 0;
-              var timer = window.setInterval(function() {
-                var target = document.getElementById(id);
-                attempts += 1;
-                if (target && target.getClientRects().length) {
-                  target.scrollIntoView({ behavior: 'smooth', block: 'start' });
-                  window.clearInterval(timer);
-                } else if (attempts >= 20) {
-                  window.clearInterval(timer);
-                }
-              }, 100);
-            });"
+            "function registerScrollToHandler(name) {
+              Shiny.addCustomMessageHandler(name, function(id) {
+                var attempts = 0;
+                var timer = window.setInterval(function() {
+                  var target = document.getElementById(id);
+                  attempts += 1;
+                  if (target && target.getClientRects().length) {
+                    target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                    window.clearInterval(timer);
+                  } else if (attempts >= 20) {
+                    window.clearInterval(timer);
+                  }
+                }, 100);
+              });
+            }
+            registerScrollToHandler('scrollToCarbonStockLookup');
+            registerScrollToHandler('scrollToNpvLookup');"
           )
         ),
         tags$script(src = "jexcel.js"),
@@ -1828,10 +1816,14 @@ ui <- page_navbar(
               max-height: none !important;
               overflow-y: auto !important;
             }
-            .doc-page-card > .tab-content > .tab-pane[data-value='Land Use NPV References'].active {
+            .doc-page-card > .tab-content > .tab-pane[data-value='Land Use NPV References'].active,
+            .doc-page-card > .tab-content > .tab-pane[data-value='Basic Opportunity Cost Methods'].active,
+            .doc-page-card > .tab-content > .tab-pane[data-value='Modifying Scenarios Guide'].active {
               overflow-y: auto;
             }
-            .doc-page-card > .tab-content > .tab-pane[data-value='Land Use NPV References'] > .card-body {
+            .doc-page-card > .tab-content > .tab-pane[data-value='Land Use NPV References'].active > .card-body,
+            .doc-page-card > .tab-content > .tab-pane[data-value='Basic Opportunity Cost Methods'].active > .card-body,
+            .doc-page-card > .tab-content > .tab-pane[data-value='Modifying Scenarios Guide'].active > .card-body {
               flex: 0 0 auto;
               overflow: visible;
             }
