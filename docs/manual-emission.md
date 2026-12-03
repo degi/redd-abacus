@@ -1,0 +1,65 @@
+---
+title: Emission Guide
+---
+
+# Emission
+
+Emission calculations combine changes in biomass carbon stocks with any configured non-biomass greenhouse-gas fluxes. Check units, land-cover IDs, periods, and source selections before interpreting results.
+
+![Emission module documentation and carbon-stock lookup](./images/emission-documentation.png)
+{: width="900" }
+
+*The in-app Documentation sub-tab includes methodology and reference information.*
+
+## Carbon stock change emissions
+
+Enter or import the living-biomass carbon stock for each land-cover class. The table is shown in the Emission tab and can be edited directly or imported from the **Carbon stocks by land cover class → Options** menu. The table uses `lc_id` and `c`, where `c` is carbon stock in tonnes of carbon per hectare (t C/ha). Use comparable carbon pools and locally appropriate estimates across classes.
+
+If you choose **Apply general reference defaults** in the carbon-stock table's Options menu, the app fills only zero or unset values. These cross-region median proxies are estimates, not local measurements. Prefer local values where available and review the published values in the [Carbon Stock Reference]({{ '/ref/carbon-stock-reference/' | relative_url }}) guide or under **Emission → Documentation → Carbon Stock Reference** in the app.
+
+![Carbon-stock options with the reference-default action](./images/carbon-stock-default-options.png)
+{: width="900" }
+
+*Review the lookup information before applying estimated values.*
+
+For a transition from class *i* to class *j*, the biomass-change intensity is:
+
+```text
+(C_i - C_j) × 44/12 = t CO2e/ha
+```
+
+The app multiplies the intensity by the transition area to calculate total emissions. A positive value represents emissions; a negative value represents removals. When using the app's default carbon-stock lookup, treat those values as global estimates: prioritize local measurements when available and review the published sources in the reference guide.
+
+## GHG flux emissions
+
+Use this section for annual flux factors that are not represented by the biomass stock-change calculation. Enter a factor for the applicable land cover and, where relevant, zone. The table's factor is an annual quantity, expressed in t CO2e/ha/year; add a source so that the estimate can be traced.
+
+For direct CSV import into this table, the expected columns are:
+
+| Column | Meaning |
+| --- | --- |
+| `applies_to` | Land-cover/zone applicability selected for the factor |
+| `efactor` | Annual emission factor |
+| `source` | Citation or source note |
+
+The project archive stores the expanded table in `other_emission.csv`, using `zone_id`, `lc_id`, `efactor`, and `source`. This archive representation is not the same as the direct table-upload format.
+
+Fluxes are applied over time, so results depend on the duration of the selected interval. Check whether a factor is intended for your location, land-cover class, and gas accounting boundary before applying it.
+
+For published peat and mineral-soil factors, see [Peat GHG Flux Factors]({{ '/ref/peat-ghg-flux-factors/' | relative_url }}) and [Mineral Soil GHG Flux Factors]({{ '/ref/mineral-soil-ghg-flux-factors/' | relative_url }}). Both guides are also under **Emission → Documentation** in the app.
+
+![GHG flux emission factors and summary](./images/ghg-flux-emission-factors.png)
+{: width="900" }
+
+*Example annual peat factors are assigned to selected land-cover classes and a peat zone.*
+
+## Combined emissions
+
+Use the combined-emissions view to inspect the biomass-change and configured flux contributions together. Select the relevant period, zone, and flux sources where those controls are available. Combined emissions are the sum of the included components; an omitted or unselected flux source is not included in the displayed total.
+
+![Combined carbon-stock and flux emissions](./images/combined-emissions-summary.png)
+{: width="900" }
+
+*Combined emissions include both the carbon-stock change and the selected peat flux factors.*
+
+[Back to the User Manual](/manual)

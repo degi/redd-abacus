@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="User documentation for REDD-Abacus 2.">
+  <title>REDD-Abacus 2 Documentation</title>
+  <link rel="icon" href="/redd-abacus/images/abacus_logo.svg">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/docsify@4/lib/themes/vue.css">
+  <link rel="stylesheet" href="site.css">
+</head>
+<body>
+  <div id="app">Loading documentation...</div>
+  <script>
+    const projectBase = "/redd-abacus";
+    const referenceRoutes = {
+      "/ref/modifying-projection-items": "/ref/Projection_Scenario_Modification",
+      "/ref/opportunity-cost-basic-methods": "/ref/Opportunity_Cost_Basic_Methods",
+      "/ref/carbon-stock-reference": "/ref/Carbon_Stock_Reference",
+      "/ref/land-use-npv-references": "/ref/Land_Use_NPV_References",
+      "/ref/peat-ghg-flux-factors": "/ref/Peat_GHG_Flux_Factors",
+      "/ref/mineral-soil-ghg-flux-factors": "/ref/Mineral_Soil_GHG_Flux_Factors"
+    };
+
+    window.$docsify = {
+      name: '<img class="site-logo" src="/redd-abacus/images/abacus_logo.svg" alt=""> REDD-Abacus 2',
+      nameLink: "#/",
+      basePath: projectBase + "/",
+      homepage: "index.md",
+      alias: {
+        "/.*/_navbar.md": "/_navbar.md",
+        "/.*/_sidebar.md": "/_sidebar.md"
+      },
+      loadNavbar: true,
+      loadSidebar: true,
+      subMaxLevel: 2,
+      search: {
+        paths: "auto",
+        placeholder: "Search documentation",
+        noData: "No results found"
+      },
+      plugins: [
+        function (hook) {
+          hook.beforeEach(function (content) {
+            return content
+              .replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, "")
+              .replace(/\{\{\s*'\/([^']+)'\s*\|\s*relative_url\s*\}\}/g, function (match, target) {
+                if (/^images\//i.test(target)) {
+                  return window.location.origin + projectBase + "/" + target;
+                }
+
+                const anchorIndex = target.indexOf("#");
+                const pagePath = "/" + (anchorIndex === -1 ? target : target.slice(0, anchorIndex))
+                  .replace(/^\/+|\/+$/g, "");
+                const anchor = anchorIndex === -1 ? "" : target.slice(anchorIndex + 1);
+                const route = referenceRoutes[pagePath] || pagePath || "/";
+                return route + (anchor ? "?id=" + encodeURIComponent(anchor) : "");
+              })
+              .replace(
+                /!\[([^\]]*)\]\(([^)]+)\)\r?\n\{: width="(\d+)" \}/g,
+                '<img src="$2" alt="$1" width="$3" style="max-width: 100%; height: auto;">'
+              );
+          });
+        }
+      ]
+    };
+  </script>
+  <script src="https://cdn.jsdelivr.net/npm/docsify@4"></script>
+  <script src="https://cdn.jsdelivr.net/npm/docsify@4/lib/plugins/search.min.js"></script>
+</body>
+</html>

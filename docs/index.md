@@ -25,8 +25,8 @@ The guide follows the application from spatial inputs through emissions, scenari
 
 ## Methods and supporting data
 
-- [Modifying projection items & land-cover transitions]({{ '/ref/modifying-projection-items/' | relative_url }})
-- [Basic methods for estimating opportunity cost]({{ '/ref/opportunity-cost-basic-methods/' | relative_url }})
+- [Projection workflows and scenario modification guide]({{ '/manual-projection/' | relative_url }})
+- [Economic Trade-Off workflow and opportunity-cost methods]({{ '/manual-economic-trade-off/' | relative_url }})
 - [Methods, calculations, and assumptions]({{ '/background/' | relative_url }})
 - [Input formats, units, and glossary]({{ '/appendix/' | relative_url }})
-- [Citations and published reference tables]({{ '/references/' | relative_url }})
+- [Citations and supporting sources]({{ '/references/' | relative_url }})

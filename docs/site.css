@@ -1,0 +1,19 @@
+:root {
+  --theme-color: #287a54;
+}
+
+.site-logo {
+  width: 30px;
+  height: 30px;
+  margin-right: 0.45rem;
+  vertical-align: middle;
+}
+
+.markdown-section {
+  max-width: 900px;
+}
+
+.markdown-section img {
+  max-width: 100%;
+  height: auto;
+}

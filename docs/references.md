@@ -40,16 +40,9 @@ Asmara, D. H. *REDD Abacus 2: A Tool for Modeling Land Use Opportunity Costs and
 
 These are sources for optional zonation and example land-cover data; check the dataset documentation and licensing before reuse. Their inclusion does not mean every project input or default value in REDD-Abacus comes from these datasets.
 
-## Methodological & data-reference documents
+## In-app methodological guides
 
-The following project documents provide step-by-step scenario guidance, published parameter values, assumptions, and source lists:
-
-- [Modifying Projection Items & Land-Cover Transitions]({{ '/ref/modifying-projection-items/' | relative_url }})
-- [Basic Methods for Estimating Opportunity Cost]({{ '/ref/opportunity-cost-basic-methods/' | relative_url }})
-- [Carbon Stock Reference]({{ '/ref/carbon-stock-reference/' | relative_url }})
-- [Land Use NPV References]({{ '/ref/land-use-npv-references/' | relative_url }})
-- [Peat GHG Flux Factors]({{ '/ref/peat-ghg-flux-factors/' | relative_url }})
-- [Mineral Soil GHG Flux Factors]({{ '/ref/mineral-soil-ghg-flux-factors/' | relative_url }})
+The app's **Documentation** sub-tab groups detailed guides with the relevant module. On this website, use the [user manual]({{ '/manual/' | relative_url }}) for step-by-step workflows and open each guide from its corresponding **Emission**, **Projection**, or **Economic Trade-Off** section.
 
 The example project also includes Global Peatland Map 2022 data from the Greifswald Mire Centre, used as an optional zonation input. Check the accompanying data readme and dataset citation when reusing the layer.
 
