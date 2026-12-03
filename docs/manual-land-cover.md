@@ -16,6 +16,7 @@ This guide follows the **Land Cover** tab in the app: load land-cover maps and a
   - [Review observed changes](#review-observed-changes)
   - [Calculate transition probabilities](#calculate-transition-probabilities)
 - [Zonation layers](#zonation-layers)
+  - [Import the peat zonation map](#import-the-peat-zonation-map)
   - [Use zonation layers](#use-zonation-layers)
 ## Land Cover Maps
 
@@ -40,6 +41,8 @@ This guide follows the **Land Cover** tab in the app: load land-cover maps and a
 ### Check map and legend data
 
 Land-cover rasters should be categorical: their cell values identify classes, not continuous measurements. The raster cell values must correspond to the IDs in your land-cover legend. Keep the same class IDs and meanings across years; otherwise apparent transitions may reflect a changed coding scheme rather than land-cover change.
+
+The example land-cover maps bundled with the project are from MapBiomas Indonesia Collection 4.1 time-series maps, accessed on 17 October 2026 via the [MapBiomas platform](https://plataforma.mapbiomas.org/). See the [MapBiomas Project](https://mapbiomas.org/) and [Citations](/references) for source details.
 
 The legend associates each class ID with its display color, label, and optional description. If preparing a legend CSV, use these column names:
 
@@ -90,9 +93,17 @@ Review the transitions for unexpected class IDs, missing areas, or implausible c
 
 ## Zonation layers
 
+### Import the peat zonation map
+
+1. Upload at least one land-cover map under **Land Cover → Land Cover Maps**. The map defines the study-area boundary and grid for the peat layer.
+2. Click the app-wide **Options** button (gear icon) in the top navigation bar to open **Project Options & Data**.
+3. In the **Import Peat Map as Zonation** card, click **Import Peat Map as Zonation**. No separate peat raster upload is needed; the app uses its bundled Global Peatland Map 2.0 (GPM 2022), compiled by the Greifswald Mire Centre from the Global Peatland Database for the UNEP Global Peatlands Assessment. See the [Global Peatlands Initiative](https://globalpeatlands.org/) and [Citations](/references) for source details.
+4. Wait for the import to crop the peat data to the study area and align it to the land-cover grid. A success notification appears when the zonation layer is added.
+5. Confirm **Peat zonation** appears in the map list. Its classes are **1: Peat**, **2: Peat mixture**, and **3: Mineral soil**.
+
 ### Use zonation layers
 
-Zonation layers divide the study area into reporting or analysis regions (for example, administrative zones or peat classes). Use the available zone selectors to compare results for a zone or for the whole study area. The **Options** dialog can import the supplied peat map as a zonation layer when land-cover maps are loaded. Zone definitions determine which transitions are grouped together and which zone-specific emission factors may apply downstream.
+Zonation layers divide the study area into reporting or analysis regions (for example, administrative zones or peat classes). Use the available zone selectors to compare results for a zone or for the whole study area. Zone definitions determine which transitions are grouped together and which zone-specific emission factors may apply downstream.
 
 ## Related pages
 

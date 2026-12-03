@@ -105,9 +105,7 @@ Quick row and toolbar actions:
 - **Set to no conversion**: Assigns `100%` of the source area (`sum_area`) to self-persistence (`i → i`) and unlocks all other rows—the fastest way to model complete protection (zero conversion) of a forest or conservation class.
 - **Reset all to baseline**: Restores every destination row in this source class back to its baseline area and rate **and opens (unlocks) all locks**.
 
-<div class="scenario-guide-figure">
-  <img src="{{ '/images/proj-step3-edit-values.png' | relative_url }}" alt="Popup Item Editor showing baseline and editable Area (ha) and % fields" style="display: block; width: 400px; max-width: 100%; height: auto; margin: 1rem auto;">
-</div>
+![Popup Item Editor showing baseline and editable Area (ha) and % fields]({{ '/images/proj-step3-edit-values.png' | relative_url }})
 
 *Figure 3: Step 3 — **Conversion of: Natural Forest** dialog displaying Baseline values, **→** copy-baseline buttons, editable **AREA (HA)** and **%** inputs, quick action buttons (**Reset all to baseline**, **Set to no conversion**), and destination class addition (**+ Add**).*
 
@@ -137,9 +135,7 @@ Because every hectare of source class `i` (`sum_area = A_i(t)`) must go somewher
    - **Lock both `Oil palm = 0` (`🔒`) and `Undisturbed forest = 800` (`🔒`)**: As illustrated in Section 5.2 of the *REDD Abacus SP User Manual*, shifting all avoided plantation expansion into forest conservation requires adding that `100 ha` explicitly to the diagonal (`700 + 100 = 800 ha`) and locking it, leaving unlocked `Shrub` at `200 ha` (`20%`).
 4. **Unlocking a row manually**: Click the lock icon (`🔒 → 🔓`) on any locked row to release it back into proportional redistribution (`Update` recalculates all unlocked rows immediately).
 
-<div class="scenario-guide-figure">
-  <img src="{{ '/images/proj-step4-locks-redistribution.png' | relative_url }}" alt="Locked Oil Palm row in red and unlocked rows redistributed proportionally" style="display: block; width: 400px; max-width: 100%; height: auto; margin: 1rem auto;">
-</div>
+![Locked Oil Palm row in red and unlocked rows redistributed proportionally]({{ '/images/proj-step4-locks-redistribution.png' | relative_url }})
 
 *Figure 4: Step 4 — Setting **Oil Palm = 0** locks that row in red (`🔒`), while the freed `4,005 ha` automatically redistributes proportionally across all unlocked (`🔓`, blue-green) destination classes (`Natural Forest` rises from `13,922` to `16,076 ha`, `Agriculture` from `2,310` to `2,668 ha`, etc.).*
 

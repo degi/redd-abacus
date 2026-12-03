@@ -15,7 +15,12 @@ customIncludeMarkdown <- function(path, table_class = "table table-striped table
   if (has_jekyll_img || has_rel_img) {
     tmp_md <- tempfile(fileext = ".md")
     on.exit(unlink(tmp_md), add = TRUE)
-    img_root <- if (dir.exists("www/images")) "images" else "docs/images"
+    # Use absolute filesystem paths so image embedding is independent of the temp Markdown file's location.
+    img_root <- normalizePath(
+      if (dir.exists("www/images")) "www/images" else "docs/images",
+      winslash = "/",
+      mustWork = TRUE
+    )
     md_lines <- gsub(
       "\\{\\{\\s*['\"]/images/([^'\"]+)['\"]\\s*\\|\\s*relative_url\\s*\\}\\}",
       paste0(img_root, "/\\1"),

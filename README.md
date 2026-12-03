@@ -270,20 +270,13 @@ redd-abacus/
 │   ├── carbon_stock_lookup.R
 │   └── npv_lookup.R
 ├── www/                    # App CSS, JavaScript, and images
-├── docs/                  # GitHub Pages site (https://degi.github.io/redd-abacus/)
-│   ├── _config.yml          # GitHub Pages configuration
-│   ├── _includes/
-│   ├── _layouts/
-│   ├── _sass/
-│   ├── about.md
-│   ├── appendix.md
-│   ├── assets/
-│   ├── background.md
-│   ├── images/              # Current manual screenshots and logo
-│   ├── index.md
-│   ├── manual.md
-│   ├── ref/                 # Published carbon, NPV, and GHG references
-│   └── references.md
+├── docs/                  # Docsify GitHub Pages site (https://degi.github.io/redd-abacus/)
+│   ├── index.html           # Static site entry point; no Jekyll build required
+│   ├── _navbar.md           # Header navigation and References dropdown
+│   ├── _sidebar.md          # Documentation sidebar
+│   ├── *.md                 # Pages rendered directly from Markdown
+│   ├── images/              # Manual screenshots and logo
+│   └── ref/                 # Reference Markdown also read directly by the app
 ├── LICENSE
 └── README.md
 ```

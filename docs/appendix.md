@@ -40,6 +40,53 @@ For a direct GHG flux-table upload, follow the header names shown in the app. In
 
 The conversion-cost matrix uses land-cover IDs for its row and column headings. Each cell represents a one-time net revenue (+) or cost (-) per hectare for a conversion. Confirm which row is the starting class and which column is the destination class before editing.
 
+## Dependencies
+
+The application relies on the following R packages:
+
+| Package | Purpose | Source |
+| :--- | :--- | :--- |
+| `shiny`, `shinyWidgets` | Reactive web UI and advanced controls | CRAN |
+| `bslib`, `bsicons`, `htmltools` | Modern Bootstrap 5 UI theming and dashboard layouts | CRAN |
+| `stars`, `sf` | Spatial raster and vector processing, warping, and mapping | CRAN |
+| `leaflet` | Interactive map visualization | CRAN |
+| `plotly` | Interactive projection and emission trend charts | CRAN |
+| `reactable`, `excelR` | Interactive, editable data tables and spreadsheets | CRAN |
+| `jsonlite`, `httr`, `yaml`, `reshape2` | Data serialization, API requests, configuration, and matrix reshaping | CRAN |
+| `RColorBrewer`, `paletteer` | Palette and color scale management for maps and plots | CRAN |
+| `abacuslib` | Specialized scenario editor and abatement cost curve widgets | [degi/abacuslib](https://github.com/degi/abacuslib) |
+
+## Project Structure
+
+```text
+redd-abacus/
+├── global.R               # App setup, package loading, and shared helpers
+├── ui.R                   # Shiny interface
+├── server.R               # Reactive app logic and processing
+├── run_abacus.R           # Local launcher (127.0.0.1:3838)
+├── run_app.R              # Simple local Shiny launcher
+├── data/
+│   ├── landcover/          # Example maps, legend, and citation
+│   └── redd_abacus_project_example.zip
+├── R/
+│   ├── abacus_func.R
+│   ├── abacus_projection.R
+│   ├── abacus_zones.R
+│   ├── abacus_info_docs.R
+│   ├── carbon_stock_lookup.R
+│   └── npv_lookup.R
+├── www/                    # App CSS, JavaScript, and images
+├── docs/                  # Docsify GitHub Pages site (https://degi.github.io/redd-abacus/)
+│   ├── index.html           # Static site entry point; no Jekyll build required
+│   ├── _navbar.md           # Header navigation and References dropdown
+│   ├── _sidebar.md          # Documentation sidebar
+│   ├── *.md                 # Pages rendered directly from Markdown
+│   ├── images/              # Manual screenshots and logo
+│   └── ref/                 # Reference Markdown also read directly by the app
+├── LICENSE
+└── README.md
+```
+
 ## Glossary
 
 | Term | Meaning |
