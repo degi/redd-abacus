@@ -398,14 +398,119 @@ server <- function(input, output, session) {
     ))
   }
 
-  ## Raster cell counts per id. stars-only: a proxy is materialised and counted
+  ## Raster cell counts per id. Proxy-backed rasters are read in row windows to
+  ## avoid materialising the complete map in memory.
 
-  ## directly, so a map never has to be converted to another raster class.
+  read_raster_window <- function(m, slice_axis, slice_indices) {
+    dims <- stars::st_dimensions(m)
+    if (inherits(m, "stars_proxy") && !is.null(attr(m, "call_list"))) {
+      stop("Cannot read a window from a deferred raster proxy operation.")
+    }
+
+    selectors <- rep(list(TRUE), length(dims))
+    selectors[[slice_axis]] <- slice_indices
+    window <- do.call(`[`, c(list(m, TRUE), selectors))
+    if (inherits(m, "stars_proxy")) stars::st_as_stars(window) else window
+  }
+
+  max_eager_raster_cells <- raster_runtime_config$eager_cells
+  raster_chunk_cells <- raster_runtime_config$chunk_cells
+  raster_frequency_chunk_cells <- raster_runtime_config$frequency_chunk_cells
+
+  raster_cell_count <- function(m) {
+    dims <- dim(m)
+    if (is.null(dims) || length(dims) < 2L || anyNA(dims[1:2])) return(Inf)
+    as.double(dims[1]) * as.double(dims[2])
+  }
+
+  raster_preview_factor <- function(m, max_dim = raster_runtime_config$preview_max_dim) {
+    dims <- dim(m)
+    if (is.null(dims) || length(dims) < 2L || anyNA(dims[1:2])) return(1L)
+    max(1L, as.integer(ceiling(max(dims[1:2]) / max_dim)))
+  }
+
+  materialize_raster_preview <- function(m, downsample_factor) {
+    if (inherits(m, "stars_proxy")) {
+      stars::st_as_stars(m, downsample = downsample_factor)
+    } else if (downsample_factor > 1L) {
+      stars::st_downsample(m, n = downsample_factor)
+    } else {
+      m
+    }
+  }
+
+  raster_count_table <- function(args_list) {
+    if (requireNamespace("data.table", quietly = TRUE)) {
+      dt <- data.table::as.data.table(args_list)
+      return(as.data.frame(dt[, .(area = .N), by = names(dt)], stringsAsFactors = FALSE))
+    }
+
+    grouped <- interaction(args_list, drop = TRUE, lex.order = TRUE)
+    counts <- table(grouped)
+    counts <- counts[counts > 0]
+    keys <- strsplit(names(counts), ".", fixed = TRUE)
+    result <- as.data.frame(do.call(rbind, keys), stringsAsFactors = FALSE)
+    names(result) <- names(args_list)
+    result$area <- as.numeric(counts)
+    result
+  }
+
+  raster_accumulate_counts <- function(totals, part, group_cols) {
+    if (is.null(totals)) return(part)
+    combined <- rbind(totals, part)
+    result <- stats::aggregate(combined$area, by = combined[group_cols], FUN = sum)
+    names(result) <- c(group_cols, "area")
+    result
+  }
 
   get_raster_freq_df <- function(m = NULL, sf_data = NULL) {
     if (!is.null(m)) {
       if (inherits(m, "stars_proxy")) {
-        m <- tryCatch(stars::st_as_stars(m), error = function(e) NULL)
+        dims <- stars::st_dimensions(m)
+        raster_dims <- attr(dims, "raster")$dimensions
+        raster_axes <- match(raster_dims, names(dims))
+        raster_size <- dim(m)
+
+        if (length(raster_axes) != 2L || anyNA(raster_axes) ||
+            length(raster_size) != length(dims)) {
+          stop("Cannot calculate raster frequencies: proxy has no two-dimensional raster grid.")
+        }
+
+        chunk_axis <- raster_axes[2L]
+        slice_from <- dims[[chunk_axis]]$from
+        slice_to <- dims[[chunk_axis]]$to
+        if (is.null(slice_from) || is.na(slice_from)) slice_from <- 1L
+        if (is.null(slice_to) || is.na(slice_to)) {
+          slice_to <- slice_from + raster_size[chunk_axis] - 1L
+        }
+        cells_per_chunk <- raster_frequency_chunk_cells
+        cells_per_slice <- prod(raster_size[-chunk_axis])
+        slices_per_chunk <- max(1L, floor(cells_per_chunk / cells_per_slice))
+        counts <- numeric(0)
+
+        for (slice_start in seq.int(slice_from, slice_to, by = slices_per_chunk)) {
+          slice_indices <- seq.int(
+            slice_start,
+            min(slice_to, slice_start + slices_per_chunk - 1L)
+          )
+          window_stars <- tryCatch(
+            read_raster_window(m, chunk_axis, slice_indices),
+            error = function(e) e
+          )
+          if (inherits(window_stars, "error")) {
+            stop("Could not read raster window: ", conditionMessage(window_stars))
+          }
+
+          window_counts <- table(as.vector(window_stars[[1L]]))
+          window_ids <- names(window_counts)
+          new_ids <- setdiff(window_ids, names(counts))
+          counts[new_ids] <- 0
+          counts[window_ids] <- counts[window_ids] + as.numeric(window_counts)
+        }
+
+        ids <- suppressWarnings(as.numeric(names(counts)))
+        result <- data.frame(id = ids, area = as.numeric(counts))
+        return(result[!is.na(result$id) & result$area > 0, , drop = FALSE])
       }
 
       if (inherits(m, "stars") && !inherits(m, "stars_proxy")) {
@@ -1732,35 +1837,46 @@ server <- function(input, output, session) {
       is_fs <- (!is.null(input[[fs_id_bslib]]) && isTRUE(input[[fs_id_bslib]])) ||
                (!is.null(input[[fs_id_custom]]) && isTRUE(input[[fs_id_custom]]))
 
-      # Extract values from stars object (fast ID lookup via freq_df if available)
-      ids <- if (!is.null(current_record$freq_df) && nrow(current_record$freq_df) > 0) {
-        sort(unique(as.numeric(as.character(current_record$freq_df$id))))
-      } else {
-        if (inherits(stars_map, "stars_proxy")) {
-          stars_map_data <- tryCatch(stars::st_as_stars(stars_map), error = function(e) stars_map)
-          vals <- stars_map_data[[1]]
-        } else {
-          vals <- stars_map[[1]]
-        }
-        sort(unique(as.vector(vals)))
-      }
-      ids <- ids[!is.na(ids)]
-
-      palette <- build_map_color_palette(ids, is_zone = is_zone, record_id = record_id)
-
       dims <- dim(stars_map)
       max_dim <- if (!is.null(dims) && length(dims) >= 2) max(dims[1:2]) else 0L
       ds_factor <- if (is_fs) {
-        if (max_dim > 1500L) as.integer(ceiling(max_dim / 1500L)) else 0L
+        if (max_dim > raster_runtime_config$fullscreen_preview_max_dim) {
+          as.integer(ceiling(max_dim / raster_runtime_config$fullscreen_preview_max_dim))
+        } else 0L
       } else {
-        if (max_dim > 400L) as.integer(ceiling(max_dim / 400L)) else 0L
+        if (max_dim > raster_runtime_config$preview_max_dim) {
+          as.integer(ceiling(max_dim / raster_runtime_config$preview_max_dim))
+        } else 0L
       }
 
-      plot_map <- if (ds_factor > 1L) {
+      raster_log(
+        "Map preview: id=", record_id,
+        "; dimensions=", paste(dims, collapse = "x"),
+        "; downsample=", ds_factor,
+        "."
+      )
+
+      plot_map <- if (inherits(stars_map, "stars_proxy")) {
+        tryCatch(
+          stars::st_as_stars(stars_map, downsample = ds_factor),
+          error = function(e) stop("Could not read the downsampled map preview: ", conditionMessage(e))
+        )
+      } else if (ds_factor > 1L) {
         tryCatch(suppressMessages(stars::st_downsample(stars_map, n = ds_factor)), error = function(e) stars_map)
       } else {
         stars_map
       }
+
+      # Use cached exact classes when available; otherwise inspect only the
+      # already-downsampled preview instead of materialising the full raster.
+      ids <- if (!is.null(current_record$freq_df) && nrow(current_record$freq_df) > 0) {
+        sort(unique(as.numeric(as.character(current_record$freq_df$id))))
+      } else {
+        sort(unique(as.vector(plot_map[[1L]])))
+      }
+      ids <- ids[!is.na(ids)]
+
+      palette <- build_map_color_palette(ids, is_zone = is_zone, record_id = record_id)
 
       if (length(ids) > 0 && !is.null(palette)) {
         cols <- suppressWarnings(palette(ids))
@@ -3903,13 +4019,16 @@ observeEvent(v$map_catalog_version, {
       map <- tryCatch(read_stars(persistent_path, proxy = TRUE), error = function(error) error)
 
       if (inherits(map, "error")) {
-        map <- tryCatch(read_stars(persistent_path), error = function(error) error)
-      }
-
-      if (inherits(map, "error")) {
         removeModal()
 
-        showModal(modalDialog("The selected file could not be read as a raster map.", title = "Map File Error"))
+        showModal(modalDialog(
+          paste(
+            "The selected file could not be opened as a proxy raster.",
+            "Please convert it to GeoTIFF and try again.",
+            conditionMessage(map)
+          ),
+          title = "Map File Error"
+        ))
 
         v$pending_map_upload <- NULL
 
@@ -4731,7 +4850,7 @@ observeEvent(v$map_catalog_version, {
 
         ## If large raster, downsample slightly for responsive vectorisation & rendering
         n_pix <- prod(dim(comb_stars)[1:2])
-        down_factor <- if (n_pix > 2000000) 2L else 1L
+        down_factor <- if (n_pix > raster_runtime_config$zone_polygonize_max_cells) 2L else 1L
         comb_stars_disp <- if (down_factor > 1L) stars::st_downsample(comb_stars, n = down_factor) else comb_stars
 
         comb_sf <- sf::st_as_sf(comb_stars_disp, as_points = FALSE, merge = TRUE)
@@ -4911,7 +5030,11 @@ observeEvent(v$map_catalog_version, {
         } else if (!is.null(map)) {
           m <- if (inherits(map, "stars_proxy")) stars::st_as_stars(map) else map
           n_pix <- prod(dim(m)[1:2])
-          down_factor <- if (n_pix > 2000000) max(2L, as.integer(ceiling(sqrt(n_pix / 1000000)))) else 1L
+          down_factor <- if (n_pix > raster_runtime_config$zone_polygonize_max_cells) {
+            max(2L, as.integer(ceiling(sqrt(n_pix / raster_runtime_config$zone_polygonize_target_cells))))
+          } else {
+            1L
+          }
           m_disp <- if (down_factor > 1L) stars::st_downsample(m, n = down_factor) else m
           sf::st_as_sf(m_disp, as_points = FALSE, merge = TRUE)
         } else NULL
@@ -5029,6 +5152,8 @@ observeEvent(v$map_catalog_version, {
   }
 
   observe({
+    if (isTRUE(isolate(v$is_restoring_project))) return()
+
     if (is.null(v$mapz_stars))
 
       return()
@@ -6162,15 +6287,15 @@ observeEvent(v$map_catalog_version, {
     rows <- lapply(names(records), function(map_id) {
       record <- records[[map_id]]
       map <- record$stars
-      if (inherits(map, "stars_proxy")) {
-        map <- tryCatch(stars::st_as_stars(map), error = function(e) NULL)
-      }
       if (is.null(map) || !inherits(map, "stars")) return(NULL)
 
       freq <- if (!is.null(record$freq_df) && nrow(record$freq_df) > 0) {
         record$freq_df
       } else {
-        tryCatch(get_raster_freq_df(map), error = function(e) NULL)
+        if (inherits(map, "stars_proxy")) {
+          raster_log("NPV summary: counting proxy raster in windows; map=", map_id, ".")
+        }
+        get_raster_freq_df(map)
       }
       if (is.null(freq) || nrow(freq) == 0) return(NULL)
 
@@ -6209,9 +6334,39 @@ observeEvent(v$map_catalog_version, {
     map_id <- selected_npv_map_id()
     shiny::validate(shiny::need(!is.null(map_id), "Upload a land-cover map to view its NPV map."))
     record <- records[[map_id]]
-    map <- record$stars
-    if (inherits(map, "stars_proxy")) {
-      map <- tryCatch(stars::st_as_stars(map), error = function(e) NULL)
+    source_map <- record$stars
+    shiny::validate(shiny::need(!is.null(source_map) && inherits(source_map, "stars"), "The selected land-cover map is unavailable."))
+    dims <- dim(source_map)
+    max_dim <- if (!is.null(dims) && length(dims) >= 2) max(dims[1:2]) else 0L
+    ds_factor <- if (max_dim > raster_runtime_config$npv_preview_max_dim) {
+      as.integer(ceiling(max_dim / raster_runtime_config$npv_preview_max_dim))
+    } else {
+      1L
+    }
+    raster_log(
+      "NPV map preview: id=", map_id,
+      "; dimensions=", paste(dims, collapse = "x"),
+      "; downsample=", ds_factor,
+      "."
+    )
+    map <- if (inherits(source_map, "stars_proxy")) {
+      tryCatch(
+        stars::st_as_stars(source_map, downsample = ds_factor),
+        error = function(e) {
+          message("NPV map preview failed: ", conditionMessage(e))
+          NULL
+        }
+      )
+    } else if (ds_factor > 1L) {
+      tryCatch(
+        suppressMessages(stars::st_downsample(source_map, n = ds_factor)),
+        error = function(e) {
+          message("NPV map preview failed: ", conditionMessage(e))
+          NULL
+        }
+      )
+    } else {
+      source_map
     }
     shiny::validate(shiny::need(!is.null(map) && inherits(map, "stars"), "The selected land-cover map is unavailable."))
 
@@ -6247,14 +6402,7 @@ observeEvent(v$map_catalog_version, {
     breaks <- seq(map_range[[1]], map_range[[2]], length.out = 101)
     cols <- grDevices::colorRampPalette(c("#f6d743", "#2166ac"))(length(breaks) - 1)
 
-    dims <- dim(npv_map)
-    max_dim <- if (!is.null(dims) && length(dims) >= 2) max(dims[1:2]) else 0L
-    ds_factor <- if (max_dim > 600L) as.integer(ceiling(max_dim / 600L)) else 0L
-    plot_map <- if (ds_factor > 1L) {
-      tryCatch(suppressMessages(stars::st_downsample(npv_map, n = ds_factor)), error = function(e) npv_map)
-    } else {
-      npv_map
-    }
+    plot_map <- npv_map
 
     zero_cells <- is.finite(npv_cells) & npv_cells == 0
     if (any(zero_cells)) {
@@ -6263,11 +6411,7 @@ observeEvent(v$map_catalog_version, {
       dim(zero_values) <- dim(npv_cells)
       dimnames(zero_values) <- dimnames(npv_cells)
       zero_map[[1]] <- zero_values
-      plot_zero_map <- if (ds_factor > 1L) {
-        tryCatch(suppressMessages(stars::st_downsample(zero_map, n = ds_factor)), error = function(e) zero_map)
-      } else {
-        zero_map
-      }
+      plot_zero_map <- zero_map
       plot_zero_values <- plot_zero_map[[1]]
       plot_zero_values[is.finite(plot_zero_values)] <- 1
       plot_zero_map[[1]] <- plot_zero_values
@@ -6927,6 +7071,33 @@ observeEvent(v$map_catalog_version, {
   )
 
   abacost_flux_initialized <- reactiveVal(FALSE)
+  abacost_flux_selected <- reactiveVal(character(0))
+  abacost_flux_known <- reactiveVal(NULL)
+  abacost_modal_flux_initialized <- reactiveVal(FALSE)
+  abacost_modal_flux_selected <- reactiveVal(character(0))
+  abacost_modal_flux_known <- reactiveVal(NULL)
+
+  ## Resolve flux source selections while preserving explicit empty user selections
+  resolve_abacost_flux_selection <- function(allowed_sources, prev_known, cur_selected, initialized) {
+    allowed_sources <- as.character(allowed_sources %||% character(0))
+    if (!isTRUE(initialized)) {
+      s_src <- isolate(selected_sources())
+      s_src <- s_src[s_src %in% allowed_sources]
+      return(if (length(s_src) > 0 || isTRUE(isolate(flux_selection_initialized()))) s_src else allowed_sources)
+    }
+    kept <- as.character(cur_selected %||% character(0))
+    kept <- kept[kept %in% allowed_sources]
+    new_sources <- setdiff(allowed_sources, as.character(prev_known %||% character(0)))
+    if (length(new_sources) > 0) {
+      add_src <- if (isTRUE(isolate(flux_selection_initialized()))) {
+        new_sources[new_sources %in% isolate(selected_sources())]
+      } else {
+        new_sources
+      }
+      return(unique(c(kept, add_src)))
+    }
+    kept
+  }
 
   ## Helper: return flux sources allowed for the currently selected historical zone_map_id.
   ## Sources restricted to a specific zonation map (z:<map_id>:<zid>) are only selectable
@@ -7068,16 +7239,21 @@ observeEvent(v$map_catalog_version, {
 
     # 3b. Flux emission sources choices for historical mode (filtered by selected zonation map)
     ot_sources <- get_abacost_allowed_flux_sources(sel_z)
-    cur_abacost_flux <- isolate(input$abacost_flux_sources)
-    sel_abacost_flux <- if (!is.null(cur_abacost_flux)) {
-      cur_abacost_flux[cur_abacost_flux %in% ot_sources]
-    } else {
-      s_src <- isolate(selected_sources())
-      s_src <- s_src[s_src %in% ot_sources]
-      if (length(s_src) > 0 || isTRUE(isolate(flux_selection_initialized()))) s_src else ot_sources
-    }
-    updateSelectizeInput(session, "abacost_flux_sources", choices = ot_sources, selected = sel_abacost_flux)
+    prev_known <- isolate(abacost_flux_known())
+    sel_abacost_flux <- resolve_abacost_flux_selection(
+      allowed_sources = ot_sources,
+      prev_known = prev_known,
+      cur_selected = isolate(abacost_flux_selected()),
+      initialized = isTRUE(isolate(abacost_flux_initialized()))
+    )
+    cur_input_flux <- as.character(isolate(input$abacost_flux_sources) %||% character(0))
+    cur_input_flux <- cur_input_flux[nzchar(cur_input_flux)]
+    abacost_flux_known(ot_sources)
+    abacost_flux_selected(sel_abacost_flux)
     abacost_flux_initialized(TRUE)
+    if (!identical(ot_sources, prev_known) || !identical(sort(sel_abacost_flux), sort(cur_input_flux))) {
+      updateSelectizeInput(session, "abacost_flux_sources", choices = ot_sources, selected = sel_abacost_flux)
+    }
 
     # 4. Baseline projection configuration defaults
     cur_b1 <- isolate(abacost_base_cfg$map1)
@@ -7098,6 +7274,17 @@ observeEvent(v$map_catalog_version, {
       abacost_base_cfg$map2 <- sel_b2
     }
   }
+
+  ## Track user changes to historical abatement flux sources (including clearing all items)
+  observeEvent(input$abacost_flux_sources, {
+    if (isTRUE(v$is_restoring_project)) return()
+    new_val <- as.character(input$abacost_flux_sources %||% character(0))
+    new_val <- new_val[nzchar(new_val)]
+    if (!identical(sort(new_val), sort(isolate(abacost_flux_selected())))) {
+      abacost_flux_selected(new_val)
+    }
+    abacost_flux_initialized(TRUE)
+  }, ignoreNULL = FALSE, ignoreInit = TRUE)
 
   ## Automatically populate and sync abatement cost curve selectors on catalog changes, tab navigation, or mode toggle
   observe({
@@ -7177,6 +7364,9 @@ observeEvent(v$map_catalog_version, {
       if (length(s_src) > 0 || isTRUE(isolate(flux_selection_initialized()))) s_src else allowed_flux
     }
     has_any_flux <- isTRUE(abacost_has_flux())
+    abacost_modal_flux_known(allowed_flux)
+    abacost_modal_flux_selected(cur_flux)
+    abacost_modal_flux_initialized(TRUE)
 
     showModal(modalDialog(
       title = tagList(icon("sliders", class = "me-2 text-primary"), "Baseline Projection Settings"),
@@ -7302,16 +7492,31 @@ observeEvent(v$map_catalog_version, {
     updateSelectizeInput(session, "abacost_modal_base_map2", choices = choices2, selected = sel2)
   }, ignoreInit = TRUE)
 
+  ## Track user changes to modal flux sources (including clearing all items)
+  observeEvent(input$abacost_modal_flux_sources, {
+    new_val <- as.character(input$abacost_modal_flux_sources %||% character(0))
+    new_val <- new_val[nzchar(new_val)]
+    if (!identical(sort(new_val), sort(isolate(abacost_modal_flux_selected())))) {
+      abacost_modal_flux_selected(new_val)
+    }
+    abacost_modal_flux_initialized(TRUE)
+  }, ignoreNULL = FALSE, ignoreInit = TRUE)
+
   ## Update modal flux source choices when modal zone map changes
   observeEvent(input$abacost_modal_zone_map, {
     zm <- input$abacost_modal_zone_map %||% ""
     allowed_flux <- get_abacost_allowed_flux_sources(zm)
-    cur_sel <- isolate(input$abacost_modal_flux_sources)
-    sel_flux <- if (!is.null(cur_sel)) {
-      intersect(cur_sel, allowed_flux)
-    } else {
-      intersect(isolate(selected_sources()), allowed_flux)
-    }
+    prev_known <- isolate(abacost_modal_flux_known())
+    if (identical(allowed_flux, prev_known)) return()
+    sel_flux <- resolve_abacost_flux_selection(
+      allowed_sources = allowed_flux,
+      prev_known = prev_known,
+      cur_selected = isolate(abacost_modal_flux_selected()),
+      initialized = isTRUE(isolate(abacost_modal_flux_initialized()))
+    )
+    abacost_modal_flux_known(allowed_flux)
+    abacost_modal_flux_selected(sel_flux)
+    abacost_modal_flux_initialized(TRUE)
     updateSelectizeInput(session, "abacost_modal_flux_sources", choices = allowed_flux, selected = sel_flux)
   }, ignoreInit = TRUE)
 
@@ -7582,6 +7787,119 @@ observeEvent(v$map_catalog_version, {
     has_zone <- !is.null(zone_map_id) && nzchar(zone_map_id) && (zone_map_id %in% names(records))
     zone_rec <- if (has_zone) records[[zone_map_id]] else NULL
     zone_stars <- if (!is.null(zone_rec) && !is.null(zone_rec$stars)) zone_rec$stars else NULL
+
+    if (inherits(rec1$stars, "stars_proxy") ||
+        inherits(rec2$stars, "stars_proxy") ||
+        inherits(zone_stars, "stars_proxy")) {
+      grid <- stars::st_dimensions(rec1$stars)
+      raster_dims <- attr(grid, "raster")$dimensions
+      raster_axes <- match(raster_dims, names(grid))
+      raster_size <- dim(rec1$stars)
+      if (!identical(grid, stars::st_dimensions(rec2$stars)) ||
+          (!is.null(zone_stars) && !identical(grid, stars::st_dimensions(zone_stars))) ||
+          length(raster_axes) != 2L || anyNA(raster_axes) ||
+          length(raster_size) != length(grid)) {
+        showNotification(
+          "The selected maps do not share the same grid. Align them before opening the abatement curve.",
+          type = "error",
+          duration = 10
+        )
+        return(v$lc_changes_df)
+      }
+
+      chunk_axis <- raster_axes[2L]
+      raster_log(
+        "Abatement curve: processing raster in ", raster_chunk_cells, "-cell windows; dimensions=",
+        paste(raster_size, collapse = "x"), "."
+      )
+      slice_from <- grid[[chunk_axis]]$from
+      slice_to <- grid[[chunk_axis]]$to
+      if (is.null(slice_from) || is.na(slice_from)) slice_from <- 1L
+      if (is.null(slice_to) || is.na(slice_to)) {
+        slice_to <- slice_from + raster_size[chunk_axis] - 1L
+      }
+      cells_per_slice <- prod(raster_size[-chunk_axis])
+      slices_per_chunk <- max(1L, floor(raster_chunk_cells / cells_per_slice))
+      cell_ha <- pixel_ha(rec1$stars)
+      if (is.na(cell_ha) || cell_ha <= 0) cell_ha <- 1
+      matrix_totals <- NULL
+      group_cols <- NULL
+      read_error <- NULL
+      chunk_number <- 0L
+
+      for (slice_start in seq.int(slice_from, slice_to, by = slices_per_chunk)) {
+        chunk_number <- chunk_number + 1L
+        slice_indices <- seq.int(
+          slice_start,
+          min(slice_to, slice_start + slices_per_chunk - 1L)
+        )
+        chunk1 <- tryCatch(read_raster_window(rec1$stars, chunk_axis, slice_indices), error = function(e) e)
+        chunk2 <- tryCatch(read_raster_window(rec2$stars, chunk_axis, slice_indices), error = function(e) e)
+        if (inherits(chunk1, "error") || inherits(chunk2, "error")) {
+          read_error <- if (inherits(chunk1, "error")) chunk1 else chunk2
+          break
+        }
+
+        values1 <- as.vector(chunk1[[1L]])
+        values2 <- as.vector(chunk2[[1L]])
+        valid <- !is.na(values1) & !is.na(values2)
+        if (!any(valid)) {
+          rm(chunk1, chunk2, values1, values2, valid)
+          if (chunk_number %% 8L == 0L) invisible(gc(verbose = FALSE))
+          next
+        }
+
+        args_list <- list(lc1_id = values1[valid], lc2_id = values2[valid])
+        if (!is.null(zone_stars)) {
+          zone_chunk <- tryCatch(
+            read_raster_window(zone_stars, chunk_axis, slice_indices),
+            error = function(e) e
+          )
+          if (inherits(zone_chunk, "error")) {
+            read_error <- zone_chunk
+            break
+          }
+          zone_values <- as.vector(zone_chunk[[1L]])
+          zone_values[is.na(zone_values)] <- all_id
+          args_list$zone_id <- zone_values[valid]
+        }
+
+        part <- raster_count_table(args_list)
+        if (is.null(group_cols)) group_cols <- setdiff(names(part), "area")
+        matrix_totals <- raster_accumulate_counts(matrix_totals, part, group_cols)
+
+        rm(chunk1, chunk2, values1, values2, valid, args_list, part)
+        if (exists("zone_chunk", inherits = FALSE)) rm(zone_chunk)
+        if (exists("zone_values", inherits = FALSE)) rm(zone_values)
+        if (chunk_number %% 8L == 0L) invisible(gc(verbose = FALSE))
+      }
+
+      if (!is.null(read_error)) {
+        showNotification(
+          paste("Could not read raster windows for the abatement curve:", conditionMessage(read_error)),
+          type = "error",
+          duration = 10
+        )
+        return(v$lc_changes_df)
+      }
+      invisible(gc(verbose = FALSE))
+      if (is.null(matrix_totals)) return(NULL)
+
+      m <- matrix_totals
+      m <- m[m$area > 0, , drop = FALSE]
+      if (nrow(m) == 0L) return(NULL)
+
+      id_cols <- setdiff(names(m), "area")
+      m[id_cols] <- lapply(m[id_cols], function(x) as.numeric(as.character(x)))
+      if ("zone_id" %in% names(m)) {
+        m$zone_id[is.na(m$zone_id) | m$zone_id == all_id] <- 0L
+      }
+      m$area <- as.numeric(m$area) * cell_ha
+      attr(m, "n_iters") <- 1L
+      attr(m, "landscape_area") <- sum(m$area, na.rm = TRUE)
+      raster_log("Abatement curve: chunked transition matrix complete; rows=", nrow(m), ".")
+      return(m)
+    }
 
     m1_mem <- if (inherits(rec1$stars, "stars_proxy")) tryCatch(stars::st_as_stars(rec1$stars), error = function(e) NULL) else rec1$stars
     m2_mem <- if (inherits(rec2$stars, "stars_proxy")) tryCatch(stars::st_as_stars(rec2$stars), error = function(e) NULL) else rec2$stars
@@ -7934,6 +8252,7 @@ observeEvent(v$map_catalog_version, {
   ## Dispatches to projected or historical path depending on abacost_emission_mode.
   abacost_lc_changes <- reactive({
     mode <- input$abacost_emission_mode %||% "historical"
+    raster_log("Abatement curve: transition calculation requested; mode=", mode, ".")
 
     if (identical(mode, "projected")) {
       return(abacost_proj_lc_changes())
@@ -8121,7 +8440,7 @@ observeEvent(v$map_catalog_version, {
         # and restrict to sources allowed by the currently selected zonation map
         allowed_src <- get_abacost_allowed_flux_sources(input$abacost_zone_map %||% "")
         raw_sel <- if (isTRUE(abacost_flux_initialized())) {
-          input$abacost_flux_sources %||% character(0)
+          abacost_flux_selected()
         } else {
           selected_sources()
         }
@@ -8897,11 +9216,157 @@ observeEvent(v$map_catalog_version, {
 
     zone_layers <- zone_layers[!vapply(zone_layers, is.null, logical(1))]
 
-    ## stars-only: every map is materialised and brought onto the first land
+    proxy_inputs <- c(list(map1, map2), zone_layers)
+    if (any(vapply(proxy_inputs, inherits, logical(1), "stars_proxy"))) {
+      grid <- stars::st_dimensions(map1)
+      raster_dims <- attr(grid, "raster")$dimensions
+      raster_axes <- match(raster_dims, names(grid))
+      raster_size <- dim(map1)
 
-    ## cover map's grid with the same aligner the rest of the app uses, then the
+      if (!identical(grid, stars::st_dimensions(map2)) ||
+          length(raster_axes) != 2L || anyNA(raster_axes) ||
+          length(raster_size) != length(grid)) {
+        showNotification(
+          "The map grids do not match. Align the maps to the same grid before calculating the changes matrix.",
+          type = "error",
+          duration = 10
+        )
+        v$lc_changes_df <- NULL
+        return()
+      }
 
-    ## layers are cross-tabulated with table(). No terra at any point.
+      chunk_axis <- raster_axes[2L]
+      slice_from <- grid[[chunk_axis]]$from
+      slice_to <- grid[[chunk_axis]]$to
+      if (is.null(slice_from) || is.na(slice_from)) slice_from <- 1L
+      if (is.null(slice_to) || is.na(slice_to)) {
+        slice_to <- slice_from + raster_size[chunk_axis] - 1L
+      }
+      cells_per_chunk <- raster_chunk_cells
+      cells_per_slice <- prod(raster_size[-chunk_axis])
+      slices_per_chunk <- max(1L, floor(cells_per_chunk / cells_per_slice))
+      zone_names <- names(zone_layers)
+      chunk_zone_layers <- list()
+
+      for (i in seq_along(zone_layers)) {
+        zone <- zone_layers[[i]]
+        if (!inherits(zone, "stars") ||
+            !identical(grid, stars::st_dimensions(zone))) {
+          warning("Zone map could not be aligned to the land-cover grid and was excluded.")
+          next
+        }
+        chunk_zone_layers[[length(chunk_zone_layers) + 1L]] <- zone
+      }
+      if (length(chunk_zone_layers) != length(zone_layers)) {
+        showNotification(
+          "A zonation layer did not match the land-cover grid and was excluded from the changes matrix.",
+          type = "warning",
+          duration = 8
+        )
+      }
+      if (length(zone_names) > 0) {
+        zone_names <- zone_names[vapply(zone_layers, function(zone) {
+          inherits(zone, "stars") && identical(grid, stars::st_dimensions(zone))
+        }, logical(1))]
+      }
+
+      cell_ha <- pixel_ha(map1)
+      if (is.na(cell_ha) || cell_ha <= 0) cell_ha <- 1
+      matrix_totals <- NULL
+      group_cols <- NULL
+      read_error <- NULL
+      chunk_number <- 0L
+
+      for (slice_start in seq.int(slice_from, slice_to, by = slices_per_chunk)) {
+        chunk_number <- chunk_number + 1L
+        slice_indices <- seq.int(
+          slice_start,
+          min(slice_to, slice_start + slices_per_chunk - 1L)
+        )
+        chunk1 <- tryCatch(read_raster_window(map1, chunk_axis, slice_indices), error = function(e) e)
+        chunk2 <- tryCatch(read_raster_window(map2, chunk_axis, slice_indices), error = function(e) e)
+        if (inherits(chunk1, "error") || inherits(chunk2, "error")) {
+          read_error <- if (inherits(chunk1, "error")) chunk1 else chunk2
+          break
+        }
+
+        values1 <- as.vector(chunk1[[1L]])
+        values2 <- as.vector(chunk2[[1L]])
+        valid <- !is.na(values1) & !is.na(values2)
+        if (!any(valid)) {
+          rm(chunk1, chunk2, values1, values2, valid)
+          if (chunk_number %% 8L == 0L) invisible(gc(verbose = FALSE))
+          next
+        }
+
+        args_list <- list(lc1_id = values1[valid], lc2_id = values2[valid])
+        for (i in seq_along(chunk_zone_layers)) {
+          zone_chunk <- tryCatch(
+            read_raster_window(chunk_zone_layers[[i]], chunk_axis, slice_indices),
+            error = function(e) e
+          )
+          if (inherits(zone_chunk, "error")) {
+            read_error <- zone_chunk
+            break
+          }
+          zone_values <- as.vector(zone_chunk[[1L]])
+          zone_values[is.na(zone_values)] <- all_id
+          zone_name <- if (i <= length(zone_names) && nzchar(zone_names[i])) {
+            paste0("zone_", zone_names[i])
+          } else {
+            paste0("zone_", i)
+          }
+          args_list[[zone_name]] <- zone_values[valid]
+        }
+        if (!is.null(read_error)) break
+
+        part <- raster_count_table(args_list)
+        if (is.null(group_cols)) group_cols <- setdiff(names(part), "area")
+        matrix_totals <- raster_accumulate_counts(matrix_totals, part, group_cols)
+        rm(chunk1, chunk2, values1, values2, valid, args_list, part)
+        if (exists("zone_chunk", inherits = FALSE)) rm(zone_chunk)
+        if (exists("zone_values", inherits = FALSE)) rm(zone_values)
+        if (chunk_number %% 8L == 0L) invisible(gc(verbose = FALSE))
+      }
+
+      if (!is.null(read_error)) {
+        showNotification(
+          paste("Could not read a raster window:", conditionMessage(read_error)),
+          type = "error",
+          duration = 10
+        )
+        v$lc_changes_df <- NULL
+        return()
+      }
+      invisible(gc(verbose = FALSE))
+      if (is.null(matrix_totals)) {
+        v$lc_changes_df <- NULL
+        return()
+      }
+
+      m <- matrix_totals
+      m <- m[m$area > 0, , drop = FALSE]
+
+      if (nrow(m) == 0L) {
+        v$lc_changes_df <- NULL
+        return()
+      }
+
+      idcol <- setdiff(colnames(m), "area")
+      m[idcol] <- lapply(m[idcol], function(x) as.numeric(as.character(x)))
+      zone_cols <- grep("^zone_", colnames(m), value = TRUE)
+      for (zc in zone_cols) {
+        m[[zc]][which(m[[zc]] == all_id)] <- NA
+      }
+      m$area <- as.numeric(m$area) * cell_ha
+      m$scenario_id <- 0
+      m$iteration_id <- 0
+      v$lc_changes_df <- m
+      return()
+    }
+
+    ## Non-proxy maps retain the existing alignment path before the layers are
+    ## cross-tabulated. No terra conversion is used.
 
     m1_mem <- if (inherits(map1, "stars_proxy")) stars::st_as_stars(map1) else map1
 
@@ -10402,6 +10867,50 @@ observeEvent(v$map_catalog_version, {
 
     m2 <- if (!is.null(sel) && !is.null(sel$map2)) sel$map2 else isolate(v$map2_stars)
 
+    carbon_preview <- NULL
+    proxy_inputs <- inherits(m1, "stars_proxy") || inherits(m2, "stars_proxy")
+    raster_cells <- max(raster_cell_count(m1), raster_cell_count(m2))
+    if (!is.null(m1) && !is.null(m2) && proxy_inputs &&
+        raster_cells > max_eager_raster_cells) {
+      preview_factor <- max(raster_preview_factor(m1), raster_preview_factor(m2))
+      carbon_preview <- tryCatch({
+        preview1 <- materialize_raster_preview(m1, preview_factor)
+        preview2 <- materialize_raster_preview(m2, preview_factor)
+        if (!identical(stars::st_dimensions(preview1), stars::st_dimensions(preview2))) {
+          preview2 <- align_stars_to_reference(preview2, preview1)
+        }
+        if (!identical(stars::st_dimensions(preview1), stars::st_dimensions(preview2))) {
+          stop("The reduced-resolution maps could not be aligned.")
+        }
+        preview1c <- reclassify_map(preview1, c_df)
+        preview2c <- reclassify_map(preview2, c_df)
+        (preview1c - preview2c) * 44 / 12
+      }, error = function(e) {
+        message("Carbon raster preview failed: ", conditionMessage(e))
+        NULL
+      })
+      raster_log(
+        "Full-resolution carbon raster calculation skipped: raster dimensions exceed the ",
+        max_eager_raster_cells, "-cell in-memory limit (",
+        paste(dim(m1), collapse = "x"), ")."
+      )
+      if (!is.null(carbon_preview)) {
+        showNotification(
+          "A reduced-resolution carbon map preview is shown; carbon totals use the full changes matrix.",
+          type = "warning",
+          duration = 10
+        )
+      } else {
+        showNotification(
+          "The carbon map preview could not be created. Carbon totals will use the changes matrix.",
+          type = "error",
+          duration = 10
+        )
+      }
+      m1 <- NULL
+      m2 <- NULL
+    }
+
     if (!is.null(m1) && !is.null(m2)) {
       m2 <- align_stars_to_reference(m2, m1)
 
@@ -10427,6 +10936,7 @@ observeEvent(v$map_catalog_version, {
 
       v$c_sequestration_total <- if (length(neg_em) > 0) abs(sum(neg_em, na.rm = TRUE)) * cell_ha else 0
     } else {
+      v$mapc_stars <- carbon_preview
       df <- v$lc_changes_df
 
       if (!is.null(df) && is.data.frame(df) && all(c("lc1_id", "lc2_id", "area") %in% colnames(df))) {
@@ -10586,19 +11096,25 @@ map_render_ids <- c("mapc", "map_ghg", "map_all")
         (v[[paste0(id, "_emission_total")]] - v[[paste0(id, "_sequestration_total")]]) /
         1000
 
+      if (!is.finite(e)) return(p("Exact total unavailable", class = "text-muted"))
+
       p(f_number(e, digits = 3), co2_unit("kt"))
     })
 
     output[[paste0("box_", id, "_emission_info")]] <- renderUI({
+      fmt_total <- function(value) {
+        if (length(value) == 1 && is.finite(value)) f_number(value / 1000, digits = 3) else "Unavailable"
+      }
+
       tagList(
         p(
           "Total emission:",
-          f_number(v[[paste0(id, "_emission_total")]] / 1000, digits = 3),
+          fmt_total(v[[paste0(id, "_emission_total")]]),
           co2_unit("kt")
         ),
         p(
           "Total sequestration:",
-          f_number(v[[paste0(id, "_sequestration_total")]] / 1000, digits = 3),
+          fmt_total(v[[paste0(id, "_sequestration_total")]]),
           co2_unit("kt")
         )
       )
@@ -10712,6 +11228,12 @@ map_render_ids <- c("mapc", "map_ghg", "map_all")
   ## the same period resolution (GHG factors are annual, so the period matters).
 
   output$ghg_emission_summary_ui <- renderUI({
+    if (length(v$other_emission_total) == 1 && is.na(v$other_emission_total)) {
+      return(emission_summary_empty_state(
+        "A reduced-resolution GHG map preview is shown, but exact totals could not be calculated. Check the raster alignment and read errors."
+      ))
+    }
+
     gross_val <- safe_scalar_num(v$other_emission_total)
     seq_val   <- abs(safe_scalar_num(v$other_sequestration_total))
     net_val   <- gross_val - seq_val
@@ -11786,6 +12308,83 @@ map_render_ids <- c("mapc", "map_ghg", "map_all")
 
   #### CALCULATE EMISSION FROM OTHER SOURCES ###############
   ghg_raster_cache <- new.env(parent = emptyenv())
+  clear_ghg_raster_cache <- function() {
+    ghg_raster_cache$src_m1 <- NULL
+    ghg_raster_cache$src_m2 <- NULL
+    ghg_raster_cache$m1 <- NULL
+    ghg_raster_cache$m2 <- NULL
+    ghg_raster_cache$raw1 <- NULL
+    ghg_raster_cache$raw2 <- NULL
+    ghg_raster_cache$m1_dims <- NULL
+    ghg_raster_cache$zones <- list()
+  }
+
+  compute_ghg_flux_totals_chunked <- function(map1, map2, zone_maps, parsed_rows, period_year) {
+    grid <- stars::st_dimensions(map1)
+    raster_dims <- attr(grid, "raster")$dimensions
+    raster_axes <- match(raster_dims, names(grid))
+    raster_size <- dim(map1)
+    if (!identical(grid, stars::st_dimensions(map2)) ||
+        length(raster_axes) != 2L || anyNA(raster_axes) ||
+        length(raster_size) != length(grid)) {
+      stop("The selected GHG maps do not share a compatible two-dimensional raster grid.")
+    }
+    if (length(zone_maps) > 0L) {
+      for (zone_id in names(zone_maps)) {
+        if (!identical(grid, stars::st_dimensions(zone_maps[[zone_id]]))) {
+          stop("Zonation map ", zone_id, " does not share the selected GHG map grid.")
+        }
+      }
+    }
+
+    chunk_axis <- raster_axes[2L]
+    slice_from <- grid[[chunk_axis]]$from
+    slice_to <- grid[[chunk_axis]]$to
+    if (is.null(slice_from) || is.na(slice_from)) slice_from <- 1L
+    if (is.null(slice_to) || is.na(slice_to)) {
+      slice_to <- slice_from + raster_size[chunk_axis] - 1L
+    }
+    cells_per_slice <- prod(raster_size[-chunk_axis])
+    slices_per_chunk <- max(1L, floor(raster_chunk_cells / cells_per_slice))
+    total_pos <- 0
+    total_neg <- 0
+    chunk_number <- 0L
+    raster_log(
+      "GHG exact totals: processing raster in ", raster_chunk_cells, "-cell windows; dimensions=",
+      paste(raster_size, collapse = "x"), "."
+    )
+
+    for (slice_start in seq.int(slice_from, slice_to, by = slices_per_chunk)) {
+      chunk_number <- chunk_number + 1L
+      slice_indices <- seq.int(
+        slice_start,
+        min(slice_to, slice_start + slices_per_chunk - 1L)
+      )
+      map1_window <- read_raster_window(map1, chunk_axis, slice_indices)
+      map2_window <- read_raster_window(map2, chunk_axis, slice_indices)
+      zone_windows <- lapply(zone_maps, function(zone_map) {
+        window <- read_raster_window(zone_map, chunk_axis, slice_indices)
+        as.vector(window[[1L]])
+      })
+      result <- compute_ghg_flux_values(
+        raw1 = as.vector(map1_window[[1L]]),
+        raw2 = as.vector(map2_window[[1L]]),
+        z_raw_list = zone_windows,
+        parsed_rows = parsed_rows,
+        period_year = period_year,
+        all_id = all_id
+      )
+      total_pos <- total_pos + result$total_pos
+      total_neg <- total_neg + result$total_neg
+      rm(map1_window, map2_window, zone_windows, result)
+      if (chunk_number %% 8L == 0L) invisible(gc(verbose = FALSE))
+    }
+
+    cell_ha <- pixel_ha(map1)
+    if (!is.finite(cell_ha) || cell_ha <= 0) cell_ha <- 1
+    raster_log("GHG exact totals: chunked calculation complete; windows=", chunk_number, ".")
+    list(total_pos = total_pos * cell_ha, total_neg = total_neg * cell_ha)
+  }
 
   observe({
     v$map_catalog_version
@@ -11796,7 +12395,96 @@ map_render_ids <- c("mapc", "map_ghg", "map_all")
     if (is.null(raw_m1) || is.null(raw_m2)) {
       v$ghg_ready <- FALSE
       v$map_ghg_stars <- NULL
+      clear_ghg_raster_cache()
       return()
+    }
+
+    period_year <- v$period_year
+    if (length(period_year) != 1 || is.na(period_year) || period_year == 0) {
+      y1 <- v$map1_year
+      y2 <- v$map2_year
+      if (!is.null(y1) && !is.null(y2) && !is.na(y1) && !is.na(y2) && y2 != y1)
+        period_year <- as.numeric(y2 - y1)
+    }
+
+    if (length(period_year) != 1 || is.na(period_year) || period_year == 0) {
+      v$ghg_ready <- FALSE
+      v$map_ghg_stars <- NULL
+      clear_ghg_raster_cache()
+      return()
+    }
+
+    enable <- selected_sources()
+    if (is.null(enable)) enable <- character(0)
+
+    if (is.null(df_display) || nrow(df_display) == 0) {
+      df_clean <- data.frame(applies_to = character(), efactor = numeric(), source = character(), stringsAsFactors = FALSE)
+    } else {
+      df_clean <- df_display
+      df_clean$efactor <- suppressWarnings(as.numeric(df_clean$efactor))
+      df_clean$source <- trimws(as.character(df_clean$source))
+      df_clean <- df_clean[!is.na(df_clean$efactor) & (df_clean$source %in% as.character(enable)), , drop = FALSE]
+    }
+
+    if (nrow(df_clean) == 0) {
+      v$ghg_ready <- FALSE
+      v$map_ghg_stars <- NULL
+      v$other_emission_total <- 0
+      v$other_sequestration_total <- 0
+      clear_ghg_raster_cache()
+      return()
+    }
+
+    if (max(raster_cell_count(raw_m1), raster_cell_count(raw_m2)) >
+        max_eager_raster_cells) {
+      preview_factor <- max(raster_preview_factor(raw_m1), raster_preview_factor(raw_m2))
+      preview_maps <- tryCatch({
+        preview1 <- materialize_raster_preview(raw_m1, preview_factor)
+        preview2 <- materialize_raster_preview(raw_m2, preview_factor)
+        if (!identical(stars::st_dimensions(preview1), stars::st_dimensions(preview2))) {
+          preview2 <- align_stars_to_reference(preview2, preview1)
+        }
+        if (!identical(stars::st_dimensions(preview1), stars::st_dimensions(preview2))) {
+          stop("The reduced-resolution maps could not be aligned.")
+        }
+        list(map1 = preview1, map2 = preview2)
+      }, error = function(e) {
+        message("GHG raster preview failed: ", conditionMessage(e))
+        NULL
+      })
+      if (is.null(preview_maps)) {
+        v$ghg_ready <- FALSE
+        v$map_ghg_stars <- NULL
+        v$other_emission_total <- NA_real_
+        v$other_sequestration_total <- NA_real_
+        clear_ghg_raster_cache()
+        showNotification(
+          "The reduced-resolution GHG map preview could not be created.",
+          type = "error",
+          duration = 10
+        )
+        return()
+      }
+
+      ghg_raster_cache$src_m1 <- raw_m1
+      ghg_raster_cache$src_m2 <- raw_m2
+      ghg_raster_cache$m1 <- preview_maps$map1
+      ghg_raster_cache$m2 <- preview_maps$map2
+      ghg_raster_cache$raw1 <- as.vector(preview_maps$map1[[1L]])
+      ghg_raster_cache$raw2 <- as.vector(preview_maps$map2[[1L]])
+      ghg_raster_cache$m1_dims <- stars::st_dimensions(preview_maps$map1)
+      ghg_raster_cache$preview_factor <- preview_factor
+      ghg_raster_cache$preview_only <- TRUE
+      raster_log(
+        "GHG map preview uses reduced resolution; exact totals will be calculated in raster windows. dimensions=",
+        paste(dim(preview_maps$map1), collapse = "x"),
+        "; factor=", preview_factor, "."
+      )
+      showNotification(
+        "A reduced-resolution GHG map preview is shown; exact GHG totals are being calculated in raster windows.",
+        type = "warning",
+        duration = 10
+      )
     }
 
     # Materialize and align m1/m2 only when inputs actually changed
@@ -11845,49 +12533,17 @@ map_render_ids <- c("mapc", "map_ghg", "map_all")
       ghg_raster_cache$raw1 <- as.vector(m1[[1]])
       ghg_raster_cache$raw2 <- as.vector(m2[[1]])
       ghg_raster_cache$m1_dims <- new_dims
+      ghg_raster_cache$preview_factor <- 1L
+      ghg_raster_cache$preview_only <- FALSE
     }
 
     m1 <- ghg_raster_cache$m1
     m2 <- ghg_raster_cache$m2
+    preview_only <- isTRUE(ghg_raster_cache$preview_only)
+    preview_factor <- ghg_raster_cache$preview_factor %||% 1L
     if (is.null(m1) || is.null(m2)) {
       v$ghg_ready <- FALSE
       v$map_ghg_stars <- NULL
-      return()
-    }
-
-    period_year <- v$period_year
-    if (length(period_year) != 1 || is.na(period_year) || period_year == 0) {
-      y1 <- v$map1_year
-      y2 <- v$map2_year
-      if (!is.null(y1) && !is.null(y2) && !is.na(y1) && !is.na(y2) && y2 != y1)
-        period_year <- as.numeric(y2 - y1)
-    }
-
-    if (length(period_year) != 1 || is.na(period_year) || period_year == 0)
-      return()
-
-    enable <- selected_sources()
-    if (is.null(enable)) enable <- character(0)
-
-    # Filter df_display for valid factors and active sources
-    if (is.null(df_display) || nrow(df_display) == 0) {
-      df_clean <- data.frame(applies_to = character(), efactor = numeric(), source = character(), stringsAsFactors = FALSE)
-    } else {
-      df_clean <- df_display
-      df_clean$efactor <- suppressWarnings(as.numeric(df_clean$efactor))
-      df_clean$source <- trimws(as.character(df_clean$source))
-      df_clean <- df_clean[!is.na(df_clean$efactor) & (df_clean$source %in% as.character(enable)), , drop = FALSE]
-    }
-
-    if (nrow(df_clean) == 0) {
-      mo <- m1
-      vals0 <- mo[[1]]
-      vals0[!is.na(vals0)] <- 0
-      mo[[1]] <- vals0
-      v$map_ghg_stars <- mo
-      v$ghg_ready <- TRUE
-      v$other_emission_total <- 0
-      v$other_sequestration_total <- 0
       return()
     }
 
@@ -11904,15 +12560,35 @@ map_render_ids <- c("mapc", "map_ghg", "map_all")
     }
 
     z_raw_list <- list()
+    zone_sources <- list()
     if (length(load_rids) > 0 || (need_fallback && !is.null(v$mapz_stars))) {
       for (rid in load_rids) {
         zs <- zone_records[[rid]]$stars
+        zone_sources[[rid]] <- zs
+        if (!preview_only && inherits(zs, "stars_proxy") &&
+            raster_cell_count(zs) > max_eager_raster_cells) {
+          v$ghg_ready <- FALSE
+          v$map_ghg_stars <- NULL
+          v$other_emission_total <- NA_real_
+          v$other_sequestration_total <- NA_real_
+          clear_ghg_raster_cache()
+          raster_log("GHG raster calculation skipped: zonation proxy exceeds the in-memory limit (map ", rid, ").")
+          showNotification(
+            "The GHG map was not calculated because a zonation raster is too large for the available memory.",
+            type = "warning",
+            duration = 10
+          )
+          return()
+        }
         cached_z <- ghg_raster_cache$zones[[rid]]
         if (!is.null(cached_z) && identical(cached_z$src, zs)) {
           z_raw_list[[rid]] <- cached_z$vals
           next
         }
-        zs_mem <- if (inherits(zs, "stars_proxy")) tryCatch(stars::st_as_stars(zs), error = function(e) NULL) else zs
+        zs_mem <- if (inherits(zs, "stars_proxy")) {
+          factor <- if (preview_only) max(preview_factor, raster_preview_factor(zs)) else 1L
+          tryCatch(materialize_raster_preview(zs, factor), error = function(e) NULL)
+        } else zs
         if (is.null(zs_mem)) next
         if (!identical(ghg_raster_cache$m1_dims, stars::st_dimensions(zs_mem))) {
           zs_mem <- reproject_and_align(zs_mem, m1)
@@ -11926,11 +12602,30 @@ map_render_ids <- c("mapc", "map_ghg", "map_all")
 
       if (!is.null(v$mapz_stars) && length(z_raw_list) == 0 && need_fallback) {
         zs_fb <- v$mapz_stars
+        zone_sources[["__active_zone__"]] <- zs_fb
+        if (!preview_only && inherits(zs_fb, "stars_proxy") &&
+            raster_cell_count(zs_fb) > max_eager_raster_cells) {
+          v$ghg_ready <- FALSE
+          v$map_ghg_stars <- NULL
+          v$other_emission_total <- NA_real_
+          v$other_sequestration_total <- NA_real_
+          clear_ghg_raster_cache()
+          raster_log("GHG raster calculation skipped: active zonation proxy exceeds the in-memory limit.")
+          showNotification(
+            "The GHG map was not calculated because the active zonation raster is too large for the available memory.",
+            type = "warning",
+            duration = 10
+          )
+          return()
+        }
         cached_fb <- ghg_raster_cache$zones[["__active_zone__"]]
         if (!is.null(cached_fb) && identical(cached_fb$src, zs_fb)) {
           z_raw_list[["__active_zone__"]] <- cached_fb$vals
         } else {
-          mzs <- if (inherits(zs_fb, "stars_proxy")) tryCatch(stars::st_as_stars(zs_fb), error = function(e) NULL) else zs_fb
+          mzs <- if (inherits(zs_fb, "stars_proxy")) {
+            factor <- if (preview_only) max(preview_factor, raster_preview_factor(zs_fb)) else 1L
+            tryCatch(materialize_raster_preview(zs_fb, factor), error = function(e) NULL)
+          } else zs_fb
           if (!is.null(mzs) && !identical(ghg_raster_cache$m1_dims, stars::st_dimensions(mzs)))
             mzs <- reproject_and_align(mzs, m1)
           if (!is.null(mzs) && identical(ghg_raster_cache$m1_dims, stars::st_dimensions(mzs))) {
@@ -11962,8 +12657,36 @@ map_render_ids <- c("mapc", "map_ghg", "map_all")
     cell_ha <- if (exists("pixel_ha", mode = "function") && !is.null(m1)) pixel_ha(m1) else 1
     if (is.na(cell_ha) || cell_ha <= 0) cell_ha <- 1
 
-    v$other_emission_total <- flux_res$total_pos * cell_ha
-    v$other_sequestration_total <- flux_res$total_neg * cell_ha
+    if (preview_only) {
+      exact_totals <- tryCatch(
+        compute_ghg_flux_totals_chunked(
+          map1 = raw_m1,
+          map2 = raw_m2,
+          zone_maps = zone_sources,
+          parsed_rows = parsed_rows,
+          period_year = period_year
+        ),
+        error = function(e) {
+          message("GHG exact totals failed: ", conditionMessage(e))
+          showNotification(
+            paste("The GHG preview is available, but exact totals could not be calculated:", conditionMessage(e)),
+            type = "warning",
+            duration = 10
+          )
+          NULL
+        }
+      )
+      if (is.null(exact_totals)) {
+        v$other_emission_total <- NA_real_
+        v$other_sequestration_total <- NA_real_
+      } else {
+        v$other_emission_total <- exact_totals$total_pos
+        v$other_sequestration_total <- exact_totals$total_neg
+      }
+    } else {
+      v$other_emission_total <- flux_res$total_pos * cell_ha
+      v$other_sequestration_total <- flux_res$total_neg * cell_ha
+    }
   })
 
   ### COMBINED EMISSION CALCULATION ####################
@@ -15745,15 +16468,6 @@ map_render_ids <- c("mapc", "map_ghg", "map_all")
   config_data <- c("title", "description", "map1_year", "map2_year", "n_iteration")
   config_file <- "config.yaml"
 
-  to_memory_stars <- function(s) {
-    if (is.null(s)) return(NULL)
-    if (inherits(s, "stars_proxy")) {
-      tryCatch(stars::st_as_stars(s), error = function(e) s)
-    } else {
-      s
-    }
-  }
-
   ## Reactive download button: disabled when the project has no uploaded maps.
   output$download_project_btn_ui <- renderUI({
     has_maps <- !is.null(v$map_catalog) && length(v$map_catalog) > 0
@@ -15790,39 +16504,58 @@ map_render_ids <- c("mapc", "map_ghg", "map_all")
       dir.create(export_dir, recursive = TRUE, showWarnings = FALSE)
       on.exit(unlink(export_dir, recursive = TRUE), add = TRUE)
 
-      # 1. Prepare map catalog with in-memory rasters
+      # 1. Store raster data separately so project.rds contains metadata only.
       map_cat <- isolate(v$map_catalog)
       if (!is.null(map_cat) && length(map_cat) > 0) {
+        map_dir <- file.path(export_dir, "maps")
+        dir.create(map_dir, recursive = TRUE, showWarnings = FALSE)
         for (k in names(map_cat)) {
-          if (!is.null(map_cat[[k]]$stars)) {
-            map_cat[[k]]$stars <- to_memory_stars(map_cat[[k]]$stars)
+          record <- map_cat[[k]]
+          raster <- record$stars
+          record$stars <- NULL
+          record$file <- NULL
+          record$shp_file <- NULL
+          record$raster_file <- NULL
+          if (!is.null(raster)) {
+            raster_name <- paste0(gsub("[^A-Za-z0-9_-]", "_", k), ".tif")
+            raster_path <- file.path(map_dir, raster_name)
+            stars::write_stars(raster, raster_path, options = "COMPRESS=DEFLATE")
+            record$raster_file <- paste0("maps/", raster_name)
           }
+          map_cat[[k]] <- record
         }
       }
 
-      # Prepare scenario catalog and overrides without duplicate raw raster copies
+      strip_scenario_map_refs <- function(sc) {
+        if (is.null(sc) || !is.list(sc)) return(sc)
+        sc$map1_stars <- NULL
+        sc$map2_stars <- NULL
+        sc$mapz_stars <- NULL
+        sc$zone_layers <- NULL
+        sc
+      }
+
+      # Keep raster arrays out of scenario snapshots; they are linked by map ID on restore.
+      sc_list_raw <- isolate(v$scenario_list)
+      sc_list_clean <- lapply(sc_list_raw, function(item) {
+        item <- strip_scenario_map_refs(item)
+        if (!is.null(item$abacus_scenario$scenario)) {
+          item$abacus_scenario$scenario <- strip_scenario_map_refs(item$abacus_scenario$scenario)
+        }
+        item
+      })
+
+      # Prepare scenario catalog and overrides without duplicate raw raster copies.
       sc_cat_raw <- isolate(scenario_catalog())
       sc_cat_clean <- if (!is.null(sc_cat_raw) && length(sc_cat_raw) > 0) {
-        lapply(sc_cat_raw, function(sc) {
-          sc$map1_stars  <- NULL
-          sc$map2_stars  <- NULL
-          sc$mapz_stars  <- NULL
-          sc$zone_layers <- NULL
-          sc
-        })
+        lapply(sc_cat_raw, strip_scenario_map_refs)
       } else {
         list()
       }
 
       sc_ov_raw <- isolate(scenario_overrides())
       sc_ov_clean <- if (!is.null(sc_ov_raw) && length(sc_ov_raw) > 0) {
-        lapply(sc_ov_raw, function(sc) {
-          sc$map1_stars  <- NULL
-          sc$map2_stars  <- NULL
-          sc$mapz_stars  <- NULL
-          sc$zone_layers <- NULL
-          sc
-        })
+        lapply(sc_ov_raw, strip_scenario_map_refs)
       } else {
         list()
       }
@@ -15830,7 +16563,7 @@ map_render_ids <- c("mapc", "map_ghg", "map_all")
       # 2. Assemble complete project state object
       proj_state <- list(
         format                  = "REDD_ABACUS_PROJECT",
-        version                 = "2.0",
+        version                 = "2.1",
         created_at              = Sys.time(),
         title                   = v$title %||% "REDD-Abacus Project",
         description             = v$description %||% "",
@@ -15866,7 +16599,7 @@ map_render_ids <- c("mapc", "map_ghg", "map_all")
         # Projection & Scenarios
         abacus_data             = v$abacus_data,
         abacus_baseline         = v$abacus_baseline,
-        scenario_list           = v$scenario_list,
+        scenario_list           = sc_list_clean,
         scenario_catalog        = sc_cat_clean,
         selected_scenario_index = isolate(selected_scenario_index()),
         scenario_overrides      = sc_ov_clean,
@@ -15986,8 +16719,81 @@ map_render_ids <- c("mapc", "map_ghg", "map_all")
       rds_path <- file.path(data_dir, "project.rds")
       if (file.exists(rds_path)) {
         incProgress(0.3, detail = "Restoring complete project state...")
+        raster_log(
+          "Project restore: reading project.rds (",
+          round(file.size(rds_path) / 1024^2, 1),
+          " MB)."
+        )
         proj_state <- tryCatch(readRDS(rds_path), error = function(e) NULL)
         if (!is.null(proj_state) && is.list(proj_state)) {
+          map_catalog <- proj_state$map_catalog %||% list()
+          raster_log(
+            "Project restore: deserialized project state; map records=",
+            length(map_catalog),
+            "; sidecar rasters=",
+            sum(vapply(map_catalog, function(rec) is.list(rec) && !is.null(rec$raster_file), logical(1))),
+            "."
+          )
+          map_restore_error <- NULL
+          if (length(map_catalog) > 0) {
+            raster_storage_dir <- file.path(tempdir(), "redd_abacus_rasters")
+            dir.create(raster_storage_dir, recursive = TRUE, showWarnings = FALSE)
+            for (rec_id in names(map_catalog)) {
+              rec <- map_catalog[[rec_id]]
+              raster_file <- rec$raster_file
+              if (is.null(raster_file)) next
+
+              safe_id <- gsub("[^A-Za-z0-9_-]", "_", rec_id)
+              expected_file <- paste0("maps/", safe_id, ".tif")
+              raster_file <- gsub("\\\\", "/", as.character(raster_file))
+              if (length(raster_file) != 1L || is.na(raster_file) ||
+                  !identical(raster_file, expected_file)) {
+                map_restore_error <- paste("Invalid raster path for map", rec_id)
+                break
+              }
+
+              archive_raster <- file.path(data_dir, "maps", paste0(safe_id, ".tif"))
+              if (!file.exists(archive_raster)) {
+                map_restore_error <- paste("Raster file is missing for map", rec_id)
+                break
+              }
+
+              persistent_raster <- tempfile(
+                pattern = paste0("restore_", safe_id, "_"),
+                tmpdir = raster_storage_dir,
+                fileext = ".tif"
+              )
+              if (!file.copy(archive_raster, persistent_raster)) {
+                map_restore_error <- paste("Could not stage raster file for map", rec_id)
+                break
+              }
+
+              restored_raster <- tryCatch(
+                stars::read_stars(persistent_raster, proxy = TRUE),
+                error = function(e) e
+              )
+              if (inherits(restored_raster, "error")) {
+                map_restore_error <- paste(
+                  "Could not read raster file for map", rec_id, ":",
+                  conditionMessage(restored_raster)
+                )
+                break
+              }
+
+              rec$stars <- restored_raster
+              map_catalog[[rec_id]] <- rec
+            }
+          }
+          if (!is.null(map_restore_error)) {
+            showModal(modalDialog(
+              title = "Project restore error",
+              map_restore_error,
+              easyClose = TRUE
+            ))
+            return()
+          }
+          proj_state$map_catalog <- map_catalog
+
           # 1. Reset current scenario
           reset_scenario()
 
@@ -16046,6 +16852,7 @@ map_render_ids <- c("mapc", "map_ghg", "map_all")
           }
 
           # 4. Restore Map Catalog & UI cards
+          raster_log("Project restore: creating map UI cards.")
           incProgress(0.5, detail = "Restoring maps & cards...")
           removeUI(selector = "#uploaded_cards_container > *", multiple = TRUE, immediate = TRUE)
 
@@ -16063,14 +16870,7 @@ map_render_ids <- c("mapc", "map_ghg", "map_all")
               ui = tagList(cards_ui),
               immediate = TRUE
             )
-            for (rec_id in names(proj_state$map_catalog)) {
-              rec <- proj_state$map_catalog[[rec_id]]
-              register_map_remove_handler(rec_id)
-              register_map_preview(rec_id)
-              if (identical(rec$type, "Zonation map")) {
-                register_zone_map_handlers(rec_id)
-              }
-            }
+            raster_log("Project restore: map UI cards inserted.")
           }
           # 5. Restore selected maps (re-link from map_catalog or fall back to stored raster)
           m1_id <- proj_state$map1_id
@@ -16109,6 +16909,17 @@ map_render_ids <- c("mapc", "map_ghg", "map_all")
             v$mapz_stars <- proj_state$mapz_stars
           }
           v$mapz_shp_file <- proj_state$mapz_shp_file
+          raster_log("Project restore: map catalog and selected map proxies assigned.")
+          if (!is.null(v$map_catalog) && length(v$map_catalog) > 0) {
+            for (rec_id in names(v$map_catalog)) {
+              rec <- v$map_catalog[[rec_id]]
+              register_map_remove_handler(rec_id)
+              register_map_preview(rec_id)
+              if (identical(rec$type, "Zonation map")) {
+                register_zone_map_handlers(rec_id)
+              }
+            }
+          }
 
           # 6. Restore Abacus & Scenarios
           incProgress(0.8, detail = "Restoring projection & scenarios...")
@@ -16169,6 +16980,13 @@ map_render_ids <- c("mapc", "map_ghg", "map_all")
 
           if (length(v$scenario_list) > 0) {
             for (i in seq_along(v$scenario_list)) {
+              scenario_entry <- v$scenario_list[[i]]
+              scenario_entry <- relink_scenario_maps(scenario_entry)
+              if (!is.null(scenario_entry$abacus_scenario$scenario)) {
+                scenario_entry$abacus_scenario$scenario <-
+                  relink_scenario_maps(scenario_entry$abacus_scenario$scenario)
+              }
+              v$scenario_list[[i]] <- scenario_entry
               sc_i <- v$scenario_list[[i]]$abacus_scenario$scenario
               if (!is.null(sc_i)) {
                 cat_flux_i <- if (i <= length(sc_cat)) sc_cat[[i]]$flux_sources else NULL
@@ -16221,6 +17039,7 @@ map_render_ids <- c("mapc", "map_ghg", "map_all")
             }
           }
           scenario_overrides(sc_ov)
+          raster_log("Project restore: scenario state restored.")
 
           scenario_tpm_edits(proj_state$scenario_tpm_edits)
           description_store(proj_state$description_store %||% list())
@@ -16269,6 +17088,7 @@ map_render_ids <- c("mapc", "map_ghg", "map_all")
           }, error = function(e) NULL)
 
           incProgress(1.0, detail = "Done!")
+          raster_log("Project restore: completed.")
           showNotification("Project data and parameters successfully restored!", type = "message")
           restore_in_progress <- FALSE
           session$onFlushed(function() {

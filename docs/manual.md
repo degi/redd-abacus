@@ -10,7 +10,7 @@ REDD-Abacus 2 is a browser-based R Shiny application for exploring land-cover ch
 
 The workflow moves from mapped land-cover changes to emissions, scenario projections, and economic comparisons. The tab-by-tab guides include both step-by-step instructions and the calculations used in each module.
 
-The hosted application is currently inactive. See [Running the application](#running-the-application) for local setup instructions.
+For quick testing and small tasks, you can run the hosted app at **[https://degi.shinyapps.io/redd-abacus/](https://degi.shinyapps.io/redd-abacus/)**. For heavy use or large spatial datasets, running it as a local app is recommended; see [Running the application](#running-the-application).
 
 ## Contents
 
@@ -28,7 +28,9 @@ The hosted application is currently inactive. See [Running the application](#run
 
 ## Running the application
 
-The hosted application is currently inactive; use one of the local setup options below.
+### Online test app (small tasks)
+
+A hosted instance is available for test-running the app at **[https://degi.shinyapps.io/redd-abacus/](https://degi.shinyapps.io/redd-abacus/)**. It works well for small tasks and exploring the interface, but for heavy use, large rasters, or full analyses, it is recommended to run REDD-Abacus 2 as a local app using one of the options below.
 
 ### Locally from GitHub
 
@@ -117,7 +119,7 @@ Screenshots throughout the tab guides illustrate the app interface and example p
 
 1. Select **Options** in the top navigation.
 2. Under **Download Project Archive (.zip)**, select the download button.
-3. Keep the ZIP as your working-project backup. The archive contains `project.rds` for restoring the full project state, as well as readable CSV/configuration files. Do not edit `project.rds` manually.
+3. Keep the ZIP as your working-project backup. The archive contains `project.rds` for project state, map GeoTIFFs in a `maps/` folder, and readable CSV/configuration files. Map rasters are loaded lazily when restoring. Older archives may embed the rasters in `project.rds` and require more memory to restore. Do not edit `project.rds` manually.
 
 Use the example data to learn the workflow, not as a substitute for checking whether the maps, default carbon values, flux factors, or economic assumptions are appropriate for your own analysis.
 
@@ -137,9 +139,11 @@ Each guide follows the corresponding main tab in the app and includes instructio
 Use **Options** in the navigation bar to manage a complete project:
 
 - **Upload Project Archive (.zip)** restores a previously exported project, including maps, zonation, parameter tables, emissions, and projection scenarios.
-- **Download Project Archive (.zip)** saves the current project data and uploaded maps in a portable archive.
+- **Download Project Archive (.zip)** saves the current project data and uploaded maps in a portable archive. Map rasters are stored as GeoTIFF sidecars under `maps/` to reduce restore memory use.
 
-Download an archive before closing or refreshing a session if you need to preserve your work. The archive contains `project.rds` for restoring the full project state, alongside readable CSV/configuration files. Do not edit `project.rds` manually.
+Download an archive before closing or refreshing a session if you need to preserve your work. The archive contains `project.rds` for project state, map GeoTIFF sidecars under `maps/`, and readable CSV/configuration files. Do not edit `project.rds` manually.
+
+To convert an older archive, restore it using an instance with enough memory, then download it again from the current app. The new archive stores map rasters separately and should use less memory when restored. The bundled example archive is an older format, so its first restore may still need a larger instance.
 
 Google Drive integration is currently disabled by default and is intended for a hosted deployment. When it is enabled and configured, the same dialog offers:
 

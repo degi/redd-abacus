@@ -37,6 +37,9 @@ customIncludeMarkdown <- function(path, table_class = "table table-striped table
     render_path <- tmp_md
   }
 
+  if (!requireNamespace("markdown", quietly = TRUE)) {
+    stop("The R package 'markdown' is required to render the in-app documentation.", call. = FALSE)
+  }
   html_out <- as.character(includeMarkdown(render_path))
   # Inject Bootstrap classes into all <table> tags
   html_out <- gsub("<table>", sprintf('<table class="%s">', table_class), html_out, fixed = TRUE)

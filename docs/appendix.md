@@ -6,7 +6,7 @@ permalink: /appendix/
 
 # Data Formats and Glossary
 
-Use this appendix alongside the [user manual]({{ '/manual/' | relative_url }}). The example project archive is the most reliable way to inspect a complete, app-generated project.
+Use this appendix alongside the [user manual]({{ '/manual/' | relative_url }}). The example project archive is the most reliable way to inspect a complete, app-generated project. The bundled example ZIP is an older format with map rasters embedded in `project.rds`; archives downloaded from the current app store rasters separately under `maps/` to reduce restore memory use.
 
 ## Example project files
 
@@ -47,7 +47,7 @@ The application relies on the following R packages:
 | Package | Purpose | Source |
 | :--- | :--- | :--- |
 | `shiny`, `shinyWidgets` | Reactive web UI and advanced controls | CRAN |
-| `bslib`, `bsicons`, `htmltools` | Modern Bootstrap 5 UI theming and dashboard layouts | CRAN |
+| `bslib`, `htmltools` | Modern Bootstrap 5 UI theming and dashboard layouts | CRAN |
 | `stars`, `sf` | Spatial raster and vector processing, warping, and mapping | CRAN |
 | `leaflet` | Interactive map visualization | CRAN |
 | `plotly` | Interactive projection and emission trend charts | CRAN |

@@ -3,6 +3,48 @@
 options(repos = c(CRAN = "https://cloud.r-project.org"))
 options(shiny.maxRequestSize = 200*1024^2)  # 200 MB max upload size
 
+raster_runtime_config <- local({
+  profile <- tolower(trimws(Sys.getenv("REDD_ABACUS_MEMORY_PROFILE", "auto")))
+  if (!profile %in% c("auto", "server", "local")) {
+    warning("Invalid REDD_ABACUS_MEMORY_PROFILE; using automatic profile selection.")
+    profile <- "auto"
+  }
+  if (profile == "auto") profile <- if (interactive()) "local" else "server"
+
+  settings <- if (profile == "local") {
+    list(
+      eager_cells = 2000000L,
+      chunk_cells = 1000000L,
+      frequency_chunk_cells = 2000000L,
+      preview_max_dim = 500L,
+      fullscreen_preview_max_dim = 1200L,
+      npv_preview_max_dim = 800L,
+      zone_polygonize_max_cells = 4000000L,
+      zone_polygonize_target_cells = 2000000L
+    )
+  } else {
+    list(
+      eager_cells = 250000L,
+      chunk_cells = 250000L,
+      frequency_chunk_cells = 500000L,
+      preview_max_dim = 250L,
+      fullscreen_preview_max_dim = 1000L,
+      npv_preview_max_dim = 600L,
+      zone_polygonize_max_cells = 2000000L,
+      zone_polygonize_target_cells = 1000000L
+    )
+  }
+
+  settings$profile <- profile
+  settings$diagnostics <- tolower(Sys.getenv("REDD_ABACUS_RASTER_DIAGNOSTICS", "false")) %in%
+    c("1", "true", "yes")
+  settings
+})
+
+raster_log <- function(...) {
+  if (isTRUE(raster_runtime_config$diagnostics)) message(...)
+}
+
 #' Resolve Application Working Directory
 #' 
 #' Determines and validates the root directory of the REDD Abacus application
@@ -33,45 +75,49 @@ if (file.exists(file.path(app_dir, "ui.R")) && file.exists(file.path(app_dir, "s
   setwd(app_dir)
 }
 
-#' Install and Load Required CRAN Packages
-#' 
-#' Verifies package presence in library paths, installs missing packages from CRAN,
-#' and loads each package namespace into the session.
-#' 
-#' @param package1 Character name of first package.
-#' @param ... Additional package names to verify and load.
-install_load <- function(package1, ...) {
-  packages <- c(package1, ...)
+ensure_cran_packages <- function(packages) {
   for (package in packages) {
     if (!requireNamespace(package, quietly = TRUE)) {
+      if (!interactive()) {
+        stop(
+          "Required package '", package,
+          "' is missing. Install application dependencies before starting the server.",
+          call. = FALSE
+        )
+      }
       install.packages(package)
     }
-    library(package, character.only = TRUE)
   }
 }
 
-install_load(
-  "shiny",
-  "shinyWidgets",
-  "bslib",
-  "bsicons",
-  "htmltools",
-  "reactable",
-  "plotly",
-  "leaflet",
-  ## Map operations are stars/sf only: every map is read, gridded, warped and
-  ## tabulated with read_stars()/st_rasterize()/st_warp()/[[ ]]. terra is
-  ## deliberately not loaded, so no map is ever converted to a SpatRaster.
-  "stars",
-  "sf",
-  "excelR",
-  "RColorBrewer",
-  "jsonlite",
-  "httr",
-  "reshape2",
-  "yaml",
-  "paletteer"
+required_cran_packages <- c(
+  "shiny", "shinyWidgets", "bslib", "htmltools", "markdown", "reactable",
+  "plotly", "leaflet", "stars", "sf", "excelR", "RColorBrewer", "jsonlite",
+  "httr", "reshape2", "yaml", "paletteer"
 )
+ensure_cran_packages(required_cran_packages)
+
+# Keep these calls explicit so deployment dependency scanners include the packages.
+suppressPackageStartupMessages({
+  library(shiny)
+  library(shinyWidgets)
+  library(bslib)
+  library(htmltools)
+  library(markdown)
+  library(reactable)
+  library(plotly)
+  library(leaflet)
+  ## Map operations are stars/sf only; terra is deliberately not loaded.
+  library(stars)
+  library(sf)
+  library(excelR)
+  library(RColorBrewer)
+  library(jsonlite)
+  library(httr)
+  library(reshape2)
+  library(yaml)
+  library(paletteer)
+})
 
 if (!exists("accordion", mode = "function")) {
   accordion_panel <- function(title, ...) {
@@ -293,6 +339,12 @@ if (dir.exists(local_abacuslib_dir)) {
 
 if (!abacuslib_loaded) {
   if (!requireNamespace("abacuslib", quietly = TRUE)) {
+    if (!interactive()) {
+      stop(
+        "Required package 'abacuslib' is missing. Install degi/abacuslib before starting the server.",
+        call. = FALSE
+      )
+    }
     if (dir.exists(local_abacuslib_dir) && requireNamespace("remotes", quietly = TRUE)) {
       tryCatch(remotes::install_local(local_abacuslib_dir, upgrade = "never", force = TRUE), error = function(e) NULL)
     }
@@ -629,7 +681,8 @@ create_map_boundary <- function(map, sf_data = NULL, name = "Study Area", type =
     nx <- dims[1]
     ny <- dims[2]
     max_dim <- max(nx, ny)
-    ds <- if (max_dim > 800) as.integer(ceiling(max_dim / 800)) else 0L
+    preview_max_dim <- raster_runtime_config$preview_max_dim
+    ds <- if (max_dim > preview_max_dim) as.integer(ceiling(max_dim / preview_max_dim)) else 0L
 
     s <- if (inherits(map, "stars_proxy")) {
       suppressMessages(stars::st_as_stars(map, downsample = max(ds, 1L)))

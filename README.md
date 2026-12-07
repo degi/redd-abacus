@@ -10,6 +10,8 @@
 Originally developed as **REDD-Abacus SP** by the **World Agroforestry Centre (ICRAF)**, this updated version brings the full suite of REDD Abacus tools into a modern, reactive R Shiny interface powered by Bootstrap 5, high-performance spatial raster/vector processing (`stars` and `sf`), interactive visualizations (`plotly` and `leaflet`), and dedicated analytical widgets (`abacuslib`).
 
 > **User Manual & Documentation:** Read the online documentation, methods guide, and data appendix at **[https://degi.github.io/redd-abacus/](https://degi.github.io/redd-abacus/)**.
+>
+> **Online Test App:** Try REDD-Abacus 2 in your browser at **[https://degi.shinyapps.io/redd-abacus/](https://degi.shinyapps.io/redd-abacus/)** for quick testing and small tasks. For heavy use or large spatial datasets, running it as a local app is recommended.
 
 ---
 
@@ -29,6 +31,7 @@ Originally developed as **REDD-Abacus SP** by the **World Agroforestry Centre (I
     - [Abatement cost curve](#abatement-cost-curve)
   - [System Requirements](#system-requirements)
   - [Installation \& How to Run](#installation--how-to-run)
+    - [Online Test App (Small Tasks)](#online-test-app-small-tasks)
     - [Method 1: Run Directly from GitHub (Quickest)](#method-1-run-directly-from-github-quickest)
     - [Method 2: Clone and Run Locally (Recommended)](#method-2-clone-and-run-locally-recommended)
     - [Method 3: Standalone Command-Line Execution](#method-3-standalone-command-line-execution)
@@ -163,6 +166,16 @@ $$
 
 ## Installation & How to Run
 
+### Online Test App (Small Tasks)
+
+You can test-run REDD-Abacus 2 directly in your browser without installing R:
+
+- **[https://degi.shinyapps.io/redd-abacus/](https://degi.shinyapps.io/redd-abacus/)**
+
+The hosted instance works well for quick testing and small tasks. For heavy use, large rasters, or sustained workflows, it is recommended to run REDD-Abacus 2 as a local app using one of the methods below.
+
+---
+
 ### Method 1: Run Directly from GitHub (Quickest)
 
 You can launch the app directly from your R or RStudio console without manually downloading files:
@@ -177,7 +190,7 @@ if (!requireNamespace("shiny", quietly = TRUE)) {
 shiny::runGitHub("redd-abacus", "degi")
 ```
 
-> **Note**: Required CRAN packages will be verified and loaded automatically on first launch. If any package fails to install automatically, install it manually as shown in the dependencies section below.
+> **Note**: In an interactive R session, missing CRAN packages may be installed on first launch. For non-interactive servers, install all dependencies before deployment; startup does not install packages or contact GitHub.
 
 ---
 
@@ -196,7 +209,7 @@ Cloning the repository is recommended when working with large local spatial data
    ```r
    # Install CRAN dependencies
    install.packages(c(
-     "shiny", "shinyWidgets", "bslib", "bsicons", "htmltools",
+     "shiny", "shinyWidgets", "bslib", "htmltools", "markdown",
      "reactable", "plotly", "leaflet", "stars", "sf",
      "excelR", "RColorBrewer", "jsonlite", "httr", "reshape2",
      "yaml", "paletteer", "pak"
@@ -210,6 +223,17 @@ Cloning the repository is recommended when working with large local spatial data
    ```r
    shiny::runApp()
    ```
+
+#### Large raster memory profile
+
+The app automatically uses a larger raster-processing profile in interactive R sessions and a conservative profile in non-interactive sessions such as hosted deployment. To override the selection, set the environment variable before launching:
+
+```r
+Sys.setenv(REDD_ABACUS_MEMORY_PROFILE = "local")  # or "server"
+shiny::runApp()
+```
+
+Set `REDD_ABACUS_RASTER_DIAGNOSTICS=true` to enable raster-processing and project-restore diagnostics in the R console.
 
 ---
 
@@ -239,7 +263,8 @@ The application relies on the following R packages:
 | Package | Purpose | Source |
 | :--- | :--- | :--- |
 | `shiny`, `shinyWidgets` | Reactive web UI and advanced controls | CRAN |
-| `bslib`, `bsicons`, `htmltools` | Modern Bootstrap 5 UI theming and dashboard layouts | CRAN |
+| `bslib`, `htmltools` | Modern Bootstrap 5 UI theming and dashboard layouts | CRAN |
+| `markdown` | Rendering in-app Markdown reference guides | CRAN |
 | `stars`, `sf` | Spatial raster and vector processing, warping, and mapping | CRAN |
 | `leaflet` | Interactive map visualization | CRAN |
 | `plotly` | Interactive projection and emission trend charts | CRAN |

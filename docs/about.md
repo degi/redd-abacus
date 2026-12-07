@@ -18,7 +18,7 @@ The application supports exploratory and planning analyses. Results depend on th
 
 ## Access and source
 
-- The hosted application is currently inactive. See the [user manual]({{ '/manual/' | relative_url }}) for local setup instructions.
+- **Online test app:** [https://degi.shinyapps.io/redd-abacus/](https://degi.shinyapps.io/redd-abacus/) (suitable for test-running and small tasks; for heavy use, running it as a local app is recommended — see the [user manual]({{ '/manual/' | relative_url }}) for local setup instructions).
 - [View the source repository](https://github.com/degi/redd-abacus)
 - [Read the user manual]({{ '/manual/' | relative_url }})
 
